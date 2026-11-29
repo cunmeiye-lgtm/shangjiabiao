@@ -79,6 +79,36 @@ def validate_titles(titles, count):
             raise ValueError(f'Title must contain 26–30 Chinese characters, total <=30: {title}')
 
 
+def validate_sku_names(names, codes=()):
+    """Reject unsafe display names without changing names or fulfillment codes."""
+    if not isinstance(names, (list, tuple)) or not names:
+        raise ValueError('SKU names must be a nonempty list')
+    if not isinstance(codes, (list, tuple, set)) or any(
+            not isinstance(code, str) or not code.strip() for code in codes):
+        raise ValueError('Provide actual product codes as nonempty strings')
+    normalized_codes = [unicodedata.normalize('NFKC', code).upper() for code in codes]
+    seen = set()
+    for name in names:
+        if not isinstance(name, str) or not name.strip() or name != name.strip():
+            raise ValueError('SKU name must be text without surrounding spaces')
+        if len(name) > 30:
+            raise ValueError('SKU名称总长度不得超过30个字符（含空格和标点）')
+        if any(unicodedata.category(c) in ('Cf', 'Cc') for c in name):
+            raise ValueError('SKU name cannot contain invisible/control characters')
+        normalized = unicodedata.normalize('NFKC', name).upper()
+        for code in normalized_codes:
+            matched = (re.search(r'(?<![A-Z0-9])' + re.escape(code) + r'(?![A-Z0-9])', normalized)
+                       if code.isdecimal() else code in normalized)
+            if matched:
+                raise ValueError('SKU名称不得包含商品编码或短码')
+        tokens = re.findall(r'(?<![A-Z])[A-Z][A-Z0-9]*(?:[-_][A-Z0-9]+)*(?![A-Z0-9])', normalized)
+        if any(any(c.isdigit() for c in token) for token in tokens):
+            raise ValueError('SKU名称不得包含商品编码或短码')
+        if normalized in seen:
+            raise ValueError('Different SKU specifications need distinct display names')
+        seen.add(normalized)
+
+
 def check_title_settings(settings, link_ids):
     """Read explicit historical scope without registering an unfinished workbook."""
     if 'title_history' not in settings:
@@ -161,13 +191,12 @@ def make_rows(manifest, settings, baseline):
     specs = sku_specs(codes,settings['single_code'])
     if len(settings['size_tiers']) != len(codes):
         raise ValueError('Need a size tier for every style')
-    prices = price_values(settings,{sum(s.values()) for s in specs})
     positions = settings['sku_positions']
     names = settings['sku_names']
-    if len(positions)!=len(specs) or len(names)!=len(specs) or len(set(names))!=len(names):
+    validate_sku_names(names, codes)
+    if len(positions)!=len(specs) or len(names)!=len(specs):
         raise ValueError('One distinct SKU name and image position per specification required')
-    if any(not isinstance(n,str) or not n.strip() for n in names):
-        raise ValueError('SKU names cannot be blank')
+    prices = price_values(settings,{sum(s.values()) for s in specs})
     book = openpyxl.load_workbook(baseline,read_only=True,data_only=False)
     try:
         for name,headers in [('SPU',SPU_HEADERS),('SKU',SKU_HEADERS)]:

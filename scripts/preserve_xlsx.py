@@ -156,6 +156,9 @@ def validate_changes(config, parts, names, strings):
         if name == 'SPU' and config['headers'][name][c - 1] == '标题*' and isinstance(value, str):
             from business import reject_apparel_title_terms
             reject_apparel_title_terms(value)
+        if name == 'SKU' and config['headers'][name][c - 1] == 'SKU名称':
+            from business import validate_sku_names
+            validate_sku_names([value])
         if 'expected' in change and cell_value(cells.get(ref), strings) != change['expected']:
             raise ValueError(f'expected value mismatch: {name}!{ref}')
         for merge in root.findall('s:mergeCells/s:mergeCell', N):
