@@ -57,6 +57,21 @@ APPAREL_TITLE_TERMS = (
     '连衣裙', '半身裙', '吊带裙', '吊带衫', '连帽衫', '毛衣', '牛仔裤', '短裤', '长裤',
 )
 
+# Deliberately limited to descriptive phrases, not arbitrary repeated Chinese
+# characters or n-grams: real motif names such as 星星 and 花花草草 remain valid.
+# This is a deterministic lint, not a substitute for reviewing title semantics.
+TITLE_DESCRIPTION_TERMS = (
+    '水墨', '墨圈', '线条', '轮廓', '纹样', '图案', '细节',
+    '风格', '装饰', '点缀', '造型', '个性', '创意',
+)
+
+
+def reject_repeated_title_descriptors(title):
+    normalized = unicodedata.normalize('NFKC', title)
+    for term in TITLE_DESCRIPTION_TERMS:
+        if normalized.count(term) > 1:
+            raise ValueError(f'标题重复描述词「{term}」，请调整关键词组')
+
 
 def reject_apparel_title_terms(title):
     normalized = unicodedata.normalize('NFKC', title).upper()
@@ -74,6 +89,7 @@ def validate_titles(titles, count):
         if any(unicodedata.category(c) in ('Cf', 'Cc') for c in title):
             raise ValueError('Title cannot contain invisible formatting or control characters')
         reject_apparel_title_terms(title)
+        reject_repeated_title_descriptors(title)
         chinese = sum('\u4e00' <= c <= '\u9fff' for c in title)
         if not 26 <= chinese <= 30 or len(title) > 30:
             raise ValueError(f'Title must contain 26–30 Chinese characters, total <=30: {title}')

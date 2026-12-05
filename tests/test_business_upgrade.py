@@ -60,6 +60,20 @@ class BusinessUpgradeTests(unittest.TestCase):
         spu = self.make()['sheets']['SPU']['rows'][0]
         self.assertEqual(spu[9:11], ['1，2，3', '1，2'])
 
+    def test_new_batch_does_not_inherit_completed_status(self):
+        original_getitem = Sheet.__getitem__
+
+        def completed_baseline(sheet, row):
+            cells = original_getitem(sheet, row)
+            if row != 1 and len(cells) == len(business.SPU_HEADERS):
+                cells[28] = SimpleNamespace(value=1)
+            return cells
+
+        with patch.object(Sheet, '__getitem__', completed_baseline):
+            self.assertEqual(Book()['SPU'][2][28].value, 1)
+            spu = self.make()['sheets']['SPU']['rows'][0]
+        self.assertEqual(spu[28], 0)
+
     def test_new_spu_title_rejects_clothing_terms(self):
         for word in ['服装', '穿搭', '上衣', '短袖', '无袖', '衬衫', '背心', '衣服',
                      '卫衣', '长袖', '连衣裙', '服饰', '穿着', '配饰', '衣饰', 'T恤', 'ｔ恤',

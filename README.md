@@ -4,11 +4,23 @@
 
 根据 PSD 的实际替换位计算链接数量、复制分配已有图片，并制作精制拼多多上架表。支持单款及 2、4、6、8 款组合，也支持只修改已有表的指定字段。生成的素材和工作簿供精制工具后续使用；技能本身不发布商品。
 
-本版增加多头图联合去重、同店跨日期标题台账、可配置SKU营销名称和最新工作簿版本指针。另附独立的[精制PSD模板检查与维护](skills/jingzhi-psd-maintenance/SKILL.md)和[纹身与皮肤真实融合](skills/tattoo-skin-blend/SKILL.md)技能。
+支持多头图联合去重、同店跨日期标题台账、可配置SKU名称和最新工作簿版本指针。本次补充关键词组标题及重复描述词检查、尺寸图内容核验与授权例外、低重复度数量建议、改动后的重新核验流程。另附独立的[精制PSD模板检查与维护](skills/jingzhi-psd-maintenance/SKILL.md)和[纹身与皮肤真实融合](skills/tattoo-skin-blend/SKILL.md)技能。
 
 店铺名用于识别目标，UID会因重新授权变化。每批读取用户指定的最新店铺表或采用其本批明确的新UID，不把旧UID固化为默认值；已明确的信息不重复问。详见[店铺身份与UID核对](references/store-identity.md)。真实店铺清单由团队在业务目录维护，不随技能发布。
 
 ## 安装到同事的电脑
+
+在 Codex 对话中直接粘贴以下指令：
+
+```text
+$skill-installer
+请从 https://github.com/cunmeiye-lgtm/shangjiabiao 的 main 分支根目录安装技能。
+仓库内路径是 .，安装名称为 jingzhi-listing。
+```
+
+仓库名称是 `shangjiabiao`，技能名称是 `jingzhi-listing`，不要把仓库名当成调用名。标准安装器对应参数为 `--repo cunmeiye-lgtm/shangjiabiao --ref main --path . --name jingzhi-listing`。安装后在下一轮对话使用 `$jingzhi-listing`；若界面尚未刷新，可重新打开对话。私有仓库需要当前用户已有访问权限。
+
+已安装时，标准安装器会拒绝覆盖。更新应先核对并备份现有技能，再合并本地自定义规则；不要删除整个 `.codex` 或直接覆盖未核对的修改。
 
 当前验证环境为 Windows + Codex 桌面应用。先下载仓库 ZIP 并解压，将包含 `SKILL.md` 的整个文件夹命名为 `jingzhi-listing`，放到：
 
@@ -16,9 +28,9 @@
 %USERPROFILE%\.codex\skills\jingzhi-listing
 ```
 
-若已自定义 `CODEX_HOME`，则放到该目录的 `skills\jingzhi-listing`。最终必须直接存在 `jingzhi-listing\SKILL.md`，不要多套一层仓库文件夹。安装后重新打开 Codex 并新建对话，用 `$jingzhi-listing` 调用。
+若已自定义 `CODEX_HOME`，则放到该目录的 `skills\jingzhi-listing`。最终必须直接存在 `jingzhi-listing\SKILL.md`，不要多套一层仓库文件夹。安装后在下一轮对话用 `$jingzhi-listing` 调用；未显示时重新打开对话。
 
-更新时先备份现有技能目录，再用新版本完整替换；不把业务配置或素材保存在安装目录。仅更新这个技能，不覆盖整个 `.codex` 目录。
+更新时先备份现有技能目录，核对差异并保留本地自定义规则；不把业务配置或素材保存在安装目录。仅更新这个技能，不覆盖整个 `.codex` 目录。
 
 需要模板检查/修复功能时，将仓库内`skills/jingzhi-psd-maintenance`单独复制到`%USERPROFILE%\.codex\skills\jingzhi-psd-maintenance`，可用`$jingzhi-psd-maintenance`调用。该技能自含检查及授权修复方法，不附带通用PSD二进制修补器；只做素材和表格时不需要启动修复流程。
 
@@ -50,6 +62,37 @@ $jingzhi-listing
 - 店铺名称及本批最新店铺表，或本批明确的最新UID；价格表及工作表名称、保存草稿值。
 - 精制上架表基底、素材批次目录、成品目录和上架表输出路径。
 - 要做的链接数量，或明确要求按可行容量制作；已有信息无需重复提供。
+
+下面是可替换路径和设置后直接输入的案例。目录、店铺数、价格和数量都是示例，不是技能默认值。
+
+**只计算，不复制或制表：**
+
+```text
+$jingzhi-listing
+素材在 O:\素材\商品批次，模板在 Q:\模板\商品模板，只用第3、4套。
+先核对产品、效果和尺寸图，计算实际可做链接数，并给低重复度建议。
+这一轮只计算，不复制素材、不制作表格。
+```
+
+**已确认方案后执行：**
+
+```text
+$jingzhi-listing
+按已核验方案做4条/店，第3、4套各2条。
+使用本批已确认的25店名单和UID，价格表 O:\尺寸-资料-上架.xlsx 的1.5倍工作表O档。
+草稿0、SKU折扣95、SPU统一折扣留空、保质期365天。
+素材分配到 O:\素材\分配结果，上架表放 O:\上架表格，只做一份总表。
+标题用关键词组，不写尺寸、数量或服装穿搭词；SKU名称不带编码、不超过30字符。
+只准备素材和表格，不实际套图或发布。
+```
+
+**只改已有表的一个字段：**
+
+```text
+$jingzhi-listing
+把 O:\上架表格\待修改.xlsx 的SKU页“折扣”列全部改成95。
+其他字段、图位和软件回写状态不变；另存新版并核对差异。
+```
 
 “1.5倍”表示读取价格表同名工作表，不是把旧售价乘以 1.5。保存草稿、上架模式和上架状态是不同字段。
 
