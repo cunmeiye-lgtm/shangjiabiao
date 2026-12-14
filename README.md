@@ -1,6 +1,6 @@
 # 精制素材分配与上架表
 
-供团队内部使用的 Codex 技能，技能名称 `jingzhi-listing`。
+Codex 使用 `jingzhi-listing`，Windows WorkBuddy 使用 `jingzhi-listing-workbuddy`。两者共用同一份素材分配脚本、拼多多及 TikTok 印尼本土制表规则。
 
 根据 PSD 的实际替换位计算链接数量、复制分配已有图片，并制作精制拼多多上架表。支持单款及 2、4、6、8 款组合，也支持只修改已有表的指定字段。生成的素材和工作簿供精制工具后续使用；技能本身不发布商品。
 
@@ -8,7 +8,23 @@
 
 店铺名用于识别目标，UID会因重新授权变化。每批读取用户指定的最新店铺表或采用其本批明确的新UID，不把旧UID固化为默认值；已明确的信息不重复问。详见[店铺身份与UID核对](references/store-identity.md)。真实店铺清单由团队在业务目录维护，不随技能发布。
 
-## 安装到同事的电脑
+## 在 Windows WorkBuddy 中安装
+
+目标电脑的当前 Windows 用户需要已安装 WorkBuddy 和 Codex 桌面版，并已初始化 Codex 的 Spreadsheets 表格组件。安装器会检查本机 Python、Node、Artifact Tool 和表格检查工具。使用时无需打开 Codex 窗口，也无需另外安装精制的 Codex 版技能。只有 WorkBuddy 时，当前版本会停止并提示缺少的依赖。
+
+把下面整段发给有本机文件和终端访问权限的 WorkBuddy。
+
+```text
+请在当前 Windows 电脑安装精制素材分配与制表技能。从 https://github.com/cunmeiye-lgtm/shangjiabiao 的 main 分支下载完整仓库到新的本地临时目录，有 Git 就浅克隆，没有 Git 就下载 main 的 ZIP 并解压。检查仓库根目录的 install-workbuddy.cmd 和 scripts/install_workbuddy.py，运行 .\install-workbuddy.cmd 并核对退出码。安装成功后确认 %USERPROFILE%\.workbuddy\skills\jingzhi-listing-workbuddy\SKILL.md、core\scripts\allocate.py 和 core\references\tiktok-indonesia.md 存在。遇到同名目录、缺少依赖或自检失败时停止并说明原因，不覆盖已有技能、不修改安全设置、不套图、不发布。
+```
+
+也可以下载 [main 分支 ZIP](https://github.com/cunmeiye-lgtm/shangjiabiao/archive/refs/heads/main.zip)，完整解压后在仓库根目录运行 `install-workbuddy.cmd`。运行 `install-workbuddy.cmd --check` 可仅在临时目录预检。请保留整个仓库，单独复制入口子目录会缺少共用脚本和参考资料。
+
+安装器从本次下载的文件组装独立副本，预检通过后才写入当前用户的技能目录。安装后可以移走下载目录。到 WorkBuddy 的「技能 → 已安装」确认已启用，再新建对话并输入「使用 jingzhi-listing-workbuddy，只检查素材和模板路径，先给出低重复度分配方案，不复制、不制表、不发布」。业务资料、店铺 UID 和网络盘权限需另行准备。
+
+已有同名目录时安装器会停止。更新前先备份并移出旧目录，核对本地自定义内容后再安装。技能不自动跟随 GitHub 更新。
+
+## 在 Codex 中安装
 
 在 Codex 对话中直接粘贴以下指令：
 
