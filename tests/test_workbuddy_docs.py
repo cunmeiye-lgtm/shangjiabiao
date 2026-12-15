@@ -57,6 +57,8 @@ class WorkBuddyDocsTests(unittest.TestCase):
             self.assertIn(word, self.docs["SKILL.md"])
         for page, command in [
             ("allocation-config", "allocate plan"),
+            ("ready-images", "ready_book prepare"),
+            ("ready-images", "ready_book verify"),
             ("history-and-versions", "listing_state register"),
             ("business-rules", "business"),
             ("workbook-io", "book"),

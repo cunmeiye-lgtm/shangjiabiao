@@ -144,6 +144,6 @@ def render(source_text: str, filename: str) -> str:
             "再用 `book` 另存并独立回读。\n",
         )
     text = re.sub(
-        r"python scripts/(allocate|business|listing_state)\.py\b", BRIDGE + r" \1", text
+        r"python scripts/(allocate|business|listing_state|ready_book)\.py\b", BRIDGE + r" \1", text
     )
     return text.replace("```text\n& $py", "```powershell\n& $py")

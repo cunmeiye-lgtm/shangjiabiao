@@ -8,13 +8,20 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-NAME = "jingzhi-listing-workbuddy"
+_spec = importlib.util.spec_from_file_location(
+    "wb_install_state", Path(__file__).with_name("wb_install_state.py")
+)
+state = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(state)
+NAME = state.NAME
 SCRIPTS = (
     "allocate.py",
     "business.py",
     "listing_state.py",
     "materials.py",
     "preserve_xlsx.py",
+    "ready_images.py",
+    "ready_book.py",
     "template_cache.py",
 )
 REFERENCES = (
@@ -22,6 +29,7 @@ REFERENCES = (
     "business-rules.md",
     "history-and-versions.md",
     "psd-template-requirements.md",
+    "ready-images.md",
     "store-identity.md",
     "template-profiles.md",
     "tiktok-indonesia.md",
@@ -117,44 +125,74 @@ def check(stage):
         raise RuntimeError("请安装带 pip 的 Python 3.11 或更高版本。")
     cmd = [*PYTHON, stage / "scripts/bridge.py"]
     subprocess.run([*cmd, "doctor"], check=True, stdout=subprocess.DEVNULL)
-    subprocess.run([*cmd, "allocate", "--help"], check=True, stdout=subprocess.DEVNULL)
+    for command in ("allocate", "ready_book"):
+        subprocess.run([*cmd, command, "--help"], check=True, stdout=subprocess.DEVNULL)
 
 
-def install(target):
-    if target.exists() or target.is_symlink():
-        raise FileExistsError(f"已存在同名目录或文件，未覆盖。请先核对并备份 {target}")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    # Stage outside the scanner's skills directory. Windows rename refuses an existing target.
-    with tempfile.TemporaryDirectory(
-        dir=target.parent.parent, prefix=".jingzhi-"
-    ) as tmp:
-        stage = Path(tmp) / NAME
-        assemble(stage)
-        check(stage)
-        stage.rename(target)
+def prepare_pair(stage):
+    package = stage / NAME
+    assemble(package)
+    check(package)
+    src = ROOT / "skills" / state.UPDATER
+    updater = stage / state.UPDATER
+    scripts = updater / "scripts"
+    scripts.mkdir(parents=True)
+    shutil.copyfile(src / "SKILL.md.in", updater / "SKILL.md")
+    shutil.copyfile(src / "scripts/update.py", scripts / "update.py")
+    shutil.copyfile(
+        ROOT / "scripts/wb_install_state.py", scripts / "wb_install_state.py"
+    )
+    (scripts / "python.txt").write_text(sys.executable, encoding="utf-8")
+    subprocess.run(
+        [*PYTHON, scripts / "update.py", "--help"],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    for skill in (package, updater):
+        shutil.copyfile(ROOT / "VERSION", skill / "VERSION")
+        state.seal(skill)
+
+
+def install(target, update=False):
+    skills = target.parent
+    if target.name != NAME:
+        raise ValueError(f"技能目录名称应为 {NAME}")
+    for part in reversed([skills, *skills.parents]):
+        state.reject_links(part)
+    for name in state.NAMES:
+        state.reject_links(skills / name)
+        if not update and (skills / name).exists():
+            raise FileExistsError(
+                f"已存在，未覆盖。请使用 --update 更新 {skills / name}"
+            )
+    skills.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=skills.parent, prefix=".jingzhi-") as tmp:
+        prepare_pair(Path(tmp))
+        state.deploy(skills, Path(tmp), update)
 
 
 def main():
     if sys.platform != "win32":
         raise SystemExit("此安装器仅支持 Windows。")
-    if sys.argv[1:] == ["--probe"]:
+    args = sys.argv[1:]
+    if args == ["--probe"]:
         raise SystemExit(probe())
-    if sys.argv[1:] == ["--check"]:
+    skills = Path.home() / ".workbuddy/skills"
+    if args == ["--check"]:
         with tempfile.TemporaryDirectory() as tmp:
-            stage = Path(tmp) / NAME
-            assemble(stage)
-            check(stage)
+            prepare_pair(Path(tmp))
         print("安装预检通过。未写入 WorkBuddy 技能目录。")
-    elif len(sys.argv) == 1:
-        target = Path.home() / ".workbuddy/skills" / NAME
-        install(target)
-        print(f"安装及自检通过。请在 WorkBuddy 新会话中使用 {NAME}。目录 {target}")
+    elif args == ["--rollback"]:
+        state.rollback(skills)
+    elif args in ([], ["--update"]):
+        install(skills / NAME, update=bool(args))
+        print(f"{NAME} 和 {state.UPDATER} 安装及自检通过，请新开 WorkBuddy 会话。")
     else:
-        raise SystemExit("Usage: install-workbuddy.cmd [--check]")
+        raise SystemExit("Usage: install-workbuddy.cmd [--check|--update|--rollback]")
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
         raise SystemExit(f"安装失败。{error}") from error

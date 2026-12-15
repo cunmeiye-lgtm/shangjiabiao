@@ -8,6 +8,12 @@ Codex 使用 `jingzhi-listing`，Windows WorkBuddy 使用 `jingzhi-listing-workb
 
 店铺名用于识别目标，UID会因重新授权变化。每批读取用户指定的最新店铺表或采用其本批明确的新UID，不把旧UID固化为默认值；已明确的信息不重复问。详见[店铺身份与UID核对](references/store-identity.md)。真实店铺清单由团队在业务目录维护，不随技能发布。
 
+## 1.1.0 新增成品图只上架
+
+拼多多和 TikTok 印尼本土支持[模式 1 的目录与制表](references/ready-images.md)。可以复用已有成品或按用户确认的顺序整理散图，多家店共用一套图。按平台生成关联行、核对草稿值、图位与文件哈希，不启动上传。原有 PSD 套图流程保留。
+
+示例指令：“用指定的草本款成品图，按印尼本土模式 1 给本批 UID 各做一条，草稿 1，先核对 5 张主图和 SKU 图 2 的尺寸图，价格库存按本批表。”
+
 ## 在 Windows WorkBuddy 中安装
 
 独立版需要 Windows、WorkBuddy 和 **Python 3.11 及以上版本**。无需安装 Codex、Node.js 或 Microsoft Office。安装器检查 WorkBuddy 自带的 Python 和系统 Python，优先复用依赖齐全的解释器。缺库时用 pip 下载 lxml、Pillow、openpyxl、et-xmlfile 的固定版本二进制包，存放在技能的 `vendor` 目录，不修改全局 Python。若没有合适的解释器，请先准备带 pip 的 Python。首次补包需要能访问配置的 Python 软件源。
@@ -15,14 +21,16 @@ Codex 使用 `jingzhi-listing`，Windows WorkBuddy 使用 `jingzhi-listing-workb
 把下面这段发给能访问本机文件和终端的 WorkBuddy。
 
 ```text
-请从 https://github.com/cunmeiye-lgtm/shangjiabiao 的 main 分支下载最新完整仓库到新的本地临时目录。有 Git 就浅克隆，没有 Git 就下载并解压 main 分支 ZIP。在仓库根目录运行 .\install-workbuddy.cmd，允许安装器将缺少的依赖装到技能私有目录。检查退出码，按已安装的 SKILL.md 运行 doctor，确认 engine 为 workbuddy-native，并验证拼多多和 TikTok 印尼本土的参考文件都存在。同名目录已存在时停止，不覆盖，不修改安全设置。仅安装和自检，不套图、不发布。
+请从 https://github.com/cunmeiye-lgtm/shangjiabiao 的 main 分支下载最新完整仓库到新的本地临时目录。有 Git 就浅克隆，没有 Git 就下载并解压 main 分支 ZIP。在完整仓库根目录运行 .\install-workbuddy.cmd --update，允许安装器将缺少的依赖装到技能私有目录。检查退出码，按已安装的 SKILL.md 运行 doctor，确认 engine 为 workbuddy-native，确认 jingzhi-listing-workbuddy 与 jingzhi-updater 版本一致，含模式 1。遇到来源不明或本地修改停止并报告。仅安装和自检，不套图、不发布。
 ```
 
 也可手动下载 [main 分支 ZIP](https://github.com/cunmeiye-lgtm/shangjiabiao/archive/refs/heads/main.zip) 并完整解压。运行根目录的 `install-workbuddy.cmd` 安装，或用 `install-workbuddy.cmd --check` 在临时目录预检。预检也可能下载缺少的依赖。安装位置为 `%USERPROFILE%\.workbuddy\skills\jingzhi-listing-workbuddy`。完成后在 WorkBuddy「技能 → 已安装」确认启用，并新开对话。安装器不会修改其他技能、店铺表或素材。安装不需要挂载网络盘，实际操作时仍须能访问指定来源和输出位置。
 
 独立版使用原生 XLSX 结构写入和 openpyxl 只读核验。它核对工作表顺序、请求值、格式、未改动的文件部件及已缓存错误，输出 `preview.json` 单元格样本及 `verification.json` 核验回执。它不渲染版式或重算公式。仅另存新工作簿。为独立版使用单独的版本台账，保留旧版回执，历史表可用于标题查重。
 
-同名目录存在时安装器停止。更新前先备份并移出旧目录，保留自定义内容，再运行安装器。如果之前在依赖检查阶段已经失败且没有安装目录，直接安装即可。技能不会自动跟随 GitHub 更新。
+首次安装或旧版迁移用 `install-workbuddy.cmd --update`，一次安装制表和更新两个技能。无参数安装仍保护同名目录。更新器仅管理上述两项，使用固定 GitHub 仓库 main 分支，发布新版本时递增 VERSION。更新前自检并备份至 `%USERPROFILE%\.workbuddy\jingzhi-backups`，保留非冲突的个人新增文件，检测到受管文件被手改或无法识别旧版时停止。不要强行覆盖。旧版没有更新器时先执行一次上述安装指令。
+
+新开对话说 **更新skills**。未命中时说“使用 jingzhi-updater 更新精制技能”。另支持“检查skills版本”“修复精制上架技能”“恢复上一个版本”。回滚使用本地完整备份，也可在该版本的完整仓库运行 `install-workbuddy.cmd --rollback`。只更新技能文件，不改变店铺、图片或表格。新版本生效前请新开对话。
 
 ## 在 Codex 中安装
 

@@ -1,6 +1,6 @@
 ---
 name: jingzhi-listing-workbuddy
-description: 精制素材分配与上架制表。用于纹身贴 PSD 模板容量计算、低重复度方案、效果图和产品图分配、预上架主图提取、拼多多多店分表和 TikTok 印尼本土制表，支持保留格式另存修改。只准备文件，不发布。
+description: 精制素材分配与上架制表。用于纹身贴 PSD 模板容量计算、低重复度方案、效果图和产品图分配、预上架主图提取、拼多多多店分表和 TikTok 印尼本土制表，支持只上架不套图、模式1、有图片仅上架和保留格式另存修改。只准备文件，不发布。
 ---
 
 # 精制素材分配与上架制表
@@ -24,6 +24,10 @@ Get-Content -LiteralPath (Join-Path $rt.core 'GUIDE.md') -Encoding UTF8 -ErrorAc
 ```
 
 `doctor` 返回一个 JSON，含解释器 `python`、业务目录 `core` 和依赖目录 `vendor`。参考文件都在 `$rt.core` 下的 `references` 中。环境检查通过后仍须实际访问本次指定的源和目标路径。遇到权限问题报告具体路径，不假设映射盘与共享目录等价。
+
+## 优先识别成品图
+
+用户说“只上架不套图”“现成图直接上架”“模式1”时，读 `$rt.core/references/ready-images.md`，按其中的 `ready_book plan`、`ready_book prepare`、`book`、`ready_book verify` 执行。只要检查或方案就止于 plan。跳过下方 PSD、模板和试套步骤。不要把只上架误解为允许登录或上传。
 
 ## 任务流程
 

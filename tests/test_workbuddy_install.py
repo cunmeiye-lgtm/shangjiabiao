@@ -50,6 +50,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(commands[0][-1], "--probe")
         self.assertEqual(commands[1][-1], "doctor")
         self.assertEqual(commands[2][-2:], ["allocate", "--help"])
+        self.assertEqual(commands[3][-2:], ["ready_book", "--help"])
 
     def test_only_wheels_in_private_directory(self):
         with patch.object(subprocess, "run", return_value=Mock(returncode=10)) as run:
@@ -137,3 +138,30 @@ class BootstrapTests(unittest.TestCase):
         with patch.object(installer, "ROOT", root):
             with self.assertRaisesRegex(FileNotFoundError, "verification.md"):
                 installer.render_docs(ROOT / "skills" / installer.NAME, core)
+
+    def test_pair_cli_offline(self):
+        skills = self.stage / ".workbuddy/skills"
+        with (
+            patch.object(Path, "home", return_value=self.stage),
+            patch.object(sys, "platform", "win32"),
+            patch.object(installer, "check"),
+        ):
+            for arg in (["--check"], [], ["--update"], ["--rollback"]):
+                with patch.object(sys, "argv", ["install", *arg]):
+                    installer.main()
+                if arg == ["--check"]:
+                    self.assertFalse(skills.exists())
+                    continue
+                for name in ("jingzhi-listing-workbuddy", "jingzhi-updater"):
+                    self.assertTrue((skills / name / "VERSION").is_file())
+                    self.assertTrue(
+                        (skills / name / ".jingzhi-manifest.json").is_file()
+                    )
+                    self.assertTrue((skills / name / "scripts/python.txt").is_file())
+                for name in ("ready_images.py", "ready_book.py"):
+                    self.assertTrue(
+                        (skills / installer.NAME / "core/scripts" / name).is_file()
+                    )
+                self.assertTrue(
+                    (skills / "jingzhi-updater/scripts/wb_install_state.py").is_file()
+                )

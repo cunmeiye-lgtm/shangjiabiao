@@ -45,8 +45,14 @@ class WorkBuddyTests(unittest.TestCase):
             path = ROOT / "scripts" / file
             out = self.dest / "core" / path.relative_to(ROOT)
             self.assertEqual(path.read_bytes(), out.read_bytes())
+        metadata = {self.dest / name for name in ("VERSION", ".jingzhi-manifest.json")}
+        self.assertTrue(all(p.is_file() for p in metadata))
         self.assertEqual(
-            {p.suffix for p in self.dest.rglob("*") if p.is_file()},
+            {
+                p.suffix
+                for p in self.dest.rglob("*")
+                if p.is_file() and p not in metadata
+            },
             {".py", ".md", ".txt"},
         )
 
@@ -115,7 +121,13 @@ class WorkBuddyTests(unittest.TestCase):
             patch.object(sys, "path", sys.path.copy()),
             patch.object(sys, "argv", []),
         ):
-            for name in ("native_book", "listing_state", "allocate", "business"):
+            for name in (
+                "native_book",
+                "listing_state",
+                "allocate",
+                "business",
+                "ready_book",
+            ):
                 sys.modules.pop(name, None)
             output = io.StringIO()
             with redirect_stdout(output):
@@ -123,7 +135,7 @@ class WorkBuddyTests(unittest.TestCase):
             self.assertEqual(
                 json.loads(output.getvalue())["engine"], "workbuddy-native"
             )
-            for mode in ("allocate", "business", "listing_state"):
+            for mode in ("allocate", "business", "listing_state", "ready_book"):
                 with (
                     self.assertRaises(SystemExit) as result,
                     redirect_stdout(io.StringIO()),
@@ -167,7 +179,7 @@ class WorkBuddyTests(unittest.TestCase):
 
         rt = json.loads(cli("doctor"))
         self.assertEqual(rt["engine"], "workbuddy-native")
-        for mode in ("allocate", "business", "listing_state"):
+        for mode in ("allocate", "business", "listing_state", "ready_book"):
             self.assertIn("usage", cli(mode, "--help"))
         from test_listing_state import xlsx
 

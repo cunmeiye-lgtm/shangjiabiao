@@ -19,6 +19,7 @@ def initialize():
             (
                 "allocation-config",
                 "business-rules",
+                "ready-images",
                 "history-and-versions",
                 "psd-template-requirements",
                 "store-identity",
@@ -38,6 +39,8 @@ def initialize():
                 "template_cache.py",
                 "allocate.py",
                 "business.py",
+                "ready_images.py",
+                "ready_book.py",
             ),
         ),
     ]:
@@ -94,7 +97,7 @@ def main(args):
         import listing_state
 
         return listing_state.main(options)
-    elif mode in ("allocate", "business"):
+    elif mode in ("allocate", "business", "ready_book"):
         import importlib
 
         module = importlib.import_module(mode)
@@ -102,7 +105,7 @@ def main(args):
         return module.main()
     else:
         raise ValueError(
-            "doctor | allocate ... | business ... | listing_state ... | book JOB NEW_LOCAL_SCRATCH"
+            "doctor | allocate ... | business ... | ready_book ... | listing_state ... | book JOB NEW_LOCAL_SCRATCH"
         )
 
 

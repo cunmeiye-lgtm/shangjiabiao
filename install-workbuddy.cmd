@@ -1,7 +1,7 @@
 @echo off
 setlocal DisableDelayedExpansion
 if not "%~2"=="" exit /b 2
-if not "%~1"=="" if not "%~1"=="--check" exit /b 2
+if not "%~1"=="" if not "%~1"=="--check" if not "%~1"=="--update" if not "%~1"=="--rollback" exit /b 2
 set "JZ_INSTALL=%~dp0scripts\install_workbuddy.py"
 set "JZ_OPTION=%~1"
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command ^
