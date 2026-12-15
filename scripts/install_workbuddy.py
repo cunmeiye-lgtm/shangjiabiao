@@ -1,5 +1,6 @@
-"""Assemble the Windows WorkBuddy skill from the same checkout as the Codex skill."""
+"""Build and verify the standalone WorkBuddy skill in a staging directory."""
 
+import importlib.util
 from pathlib import Path
 import shutil
 import subprocess
@@ -15,7 +16,6 @@ SCRIPTS = (
     "materials.py",
     "preserve_xlsx.py",
     "template_cache.py",
-    "workbook.mjs",
 )
 REFERENCES = (
     "allocation-config.md",
@@ -28,6 +28,52 @@ REFERENCES = (
     "verification.md",
     "workbook-io.md",
 )
+WHEELS = ("lxml==6.2.1", "Pillow==13.0.0", "openpyxl==3.1.5", "et-xmlfile==2.0.0")
+PYTHON = (sys.executable, "-I", "-B", "-X", "utf8")
+NEEDS_WHEELS = 10
+
+
+def dependencies_ready():
+    try:
+        import et_xmlfile
+        import openpyxl
+        from lxml import etree
+        from PIL import Image
+
+        return all((et_xmlfile, openpyxl, etree, Image))
+    except (ImportError, OSError, RuntimeError, ValueError):
+        return False
+
+
+def probe():
+    """Exit 0 for a ready interpreter, 10 for a pip fallback, or 1 to skip."""
+    if sys.version_info < (3, 11):
+        return 1
+    for base in [sys.executable, sys.base_prefix]:
+        for location in (Path(base), Path(base).resolve()):
+            if any(
+                part.casefold() == ".codex"
+                or part.casefold().startswith("openai.codex")
+                for part in location.parts
+            ):
+                return 1
+    if dependencies_ready():
+        return 0
+    return NEEDS_WHEELS if importlib.util.find_spec("pip") else 1
+
+
+def render_docs(adapter, core):
+    spec = importlib.util.spec_from_file_location(
+        "workbuddy_docs", adapter / "scripts/workbuddy_docs.py"
+    )
+    docs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(docs)
+    references = ROOT / "references"
+    sources = {references / name for name in REFERENCES} | set(references.glob("*.md"))
+    for src in [ROOT / "SKILL.md", *sorted(sources)]:
+        out = core / ("GUIDE.md" if src.parent == ROOT else f"references/{src.name}")
+        text = docs.render(src.read_text(encoding="utf-8-sig"), out.name)
+        out.write_text(text, encoding="utf-8")
 
 
 def assemble(stage):
@@ -35,25 +81,41 @@ def assemble(stage):
     for folder in ("scripts", "core/scripts", "core/references"):
         (stage / folder).mkdir(parents=True)
     shutil.copyfile(adapter / "SKILL.md.in", stage / "SKILL.md")
-    shutil.copyfile(adapter / "scripts/bridge.py", stage / "scripts/bridge.py")
+    for name in ("bridge.py", "native_book.py"):
+        shutil.copyfile(adapter / "scripts" / name, stage / "scripts" / name)
+    (stage / "scripts/python.txt").write_text(sys.executable, encoding="utf-8")
+    for name in SCRIPTS:
+        shutil.copyfile(ROOT / "scripts" / name, stage / "core/scripts" / name)
+    render_docs(adapter, stage / "core")
     shutil.copyfile(
         adapter / "references/editor-routing.md",
         stage / "core/references/editor-routing.md",
     )
-    for directory, files in [("scripts", SCRIPTS), ("references", REFERENCES)]:
-        for file in files:
-            shutil.copyfile(ROOT / directory / file, stage / "core" / directory / file)
-    guide = (ROOT / "SKILL.md").read_text(encoding="utf-8-sig")
-    guide = guide.replace("本仓库附带的独立技能", "另行安装的独立技能")
-    guide = guide.replace(
-        "通过 `load_workspace_dependencies` 获取运行时",
-        "通过外层 SKILL.md 的 doctor 获取运行时",
-    )
-    (stage / "core/GUIDE.md").write_text(guide, encoding="utf-8")
 
 
 def check(stage):
-    cmd = [sys.executable, "-I", "-B", "-X", "utf8", stage / "scripts/bridge.py"]
+    status = subprocess.run([*PYTHON, Path(__file__).absolute(), "--probe"]).returncode
+    if status == NEEDS_WHEELS:
+        subprocess.run(
+            [
+                *PYTHON,
+                "-m",
+                "pip",
+                "install",
+                "--disable-pip-version-check",
+                "--no-input",
+                "--only-binary=:all:",
+                "--no-deps",
+                "--no-compile",
+                "--target",
+                stage / "vendor",
+                *WHEELS,
+            ],
+            check=True,
+        )
+    elif status:
+        raise RuntimeError("请安装带 pip 的 Python 3.11 或更高版本。")
+    cmd = [*PYTHON, stage / "scripts/bridge.py"]
     subprocess.run([*cmd, "doctor"], check=True, stdout=subprocess.DEVNULL)
     subprocess.run([*cmd, "allocate", "--help"], check=True, stdout=subprocess.DEVNULL)
 
@@ -75,6 +137,8 @@ def install(target):
 def main():
     if sys.platform != "win32":
         raise SystemExit("此安装器仅支持 Windows。")
+    if sys.argv[1:] == ["--probe"]:
+        raise SystemExit(probe())
     if sys.argv[1:] == ["--check"]:
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp) / NAME
@@ -90,4 +154,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+        raise SystemExit(f"安装失败。{error}") from error

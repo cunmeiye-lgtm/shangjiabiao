@@ -10,19 +10,19 @@ Codex 使用 `jingzhi-listing`，Windows WorkBuddy 使用 `jingzhi-listing-workb
 
 ## 在 Windows WorkBuddy 中安装
 
-目标电脑的当前 Windows 用户需要已安装 WorkBuddy 和 Codex 桌面版，并已初始化 Codex 的 Spreadsheets 表格组件。安装器会检查本机 Python、Node、Artifact Tool 和表格检查工具。使用时无需打开 Codex 窗口，也无需另外安装精制的 Codex 版技能。只有 WorkBuddy 时，当前版本会停止并提示缺少的依赖。
+独立版需要 Windows、WorkBuddy 和 **Python 3.11 及以上版本**。无需安装 Codex、Node.js 或 Microsoft Office。安装器检查 WorkBuddy 自带的 Python 和系统 Python，优先复用依赖齐全的解释器。缺库时用 pip 下载 lxml、Pillow、openpyxl、et-xmlfile 的固定版本二进制包，存放在技能的 `vendor` 目录，不修改全局 Python。若没有合适的解释器，请先准备带 pip 的 Python。首次补包需要能访问配置的 Python 软件源。
 
-把下面整段发给有本机文件和终端访问权限的 WorkBuddy。
+把下面这段发给能访问本机文件和终端的 WorkBuddy。
 
 ```text
-请在当前 Windows 电脑安装精制素材分配与制表技能。从 https://github.com/cunmeiye-lgtm/shangjiabiao 的 main 分支下载完整仓库到新的本地临时目录，有 Git 就浅克隆，没有 Git 就下载 main 的 ZIP 并解压。检查仓库根目录的 install-workbuddy.cmd 和 scripts/install_workbuddy.py，运行 .\install-workbuddy.cmd 并核对退出码。安装成功后确认 %USERPROFILE%\.workbuddy\skills\jingzhi-listing-workbuddy\SKILL.md、core\scripts\allocate.py 和 core\references\tiktok-indonesia.md 存在。遇到同名目录、缺少依赖或自检失败时停止并说明原因，不覆盖已有技能、不修改安全设置、不套图、不发布。
+请从 https://github.com/cunmeiye-lgtm/shangjiabiao 的 main 分支下载最新完整仓库到新的本地临时目录。有 Git 就浅克隆，没有 Git 就下载并解压 main 分支 ZIP。在仓库根目录运行 .\install-workbuddy.cmd，允许安装器将缺少的依赖装到技能私有目录。检查退出码，按已安装的 SKILL.md 运行 doctor，确认 engine 为 workbuddy-native，并验证拼多多和 TikTok 印尼本土的参考文件都存在。同名目录已存在时停止，不覆盖，不修改安全设置。仅安装和自检，不套图、不发布。
 ```
 
-也可以下载 [main 分支 ZIP](https://github.com/cunmeiye-lgtm/shangjiabiao/archive/refs/heads/main.zip)，完整解压后在仓库根目录运行 `install-workbuddy.cmd`。运行 `install-workbuddy.cmd --check` 可仅在临时目录预检。请保留整个仓库，单独复制入口子目录会缺少共用脚本和参考资料。
+也可手动下载 [main 分支 ZIP](https://github.com/cunmeiye-lgtm/shangjiabiao/archive/refs/heads/main.zip) 并完整解压。运行根目录的 `install-workbuddy.cmd` 安装，或用 `install-workbuddy.cmd --check` 在临时目录预检。预检也可能下载缺少的依赖。安装位置为 `%USERPROFILE%\.workbuddy\skills\jingzhi-listing-workbuddy`。完成后在 WorkBuddy「技能 → 已安装」确认启用，并新开对话。安装器不会修改其他技能、店铺表或素材。安装不需要挂载网络盘，实际操作时仍须能访问指定来源和输出位置。
 
-安装器从本次下载的文件组装独立副本，预检通过后才写入当前用户的技能目录。安装后可以移走下载目录。到 WorkBuddy 的「技能 → 已安装」确认已启用，再新建对话并输入「使用 jingzhi-listing-workbuddy，只检查素材和模板路径，先给出低重复度分配方案，不复制、不制表、不发布」。业务资料、店铺 UID 和网络盘权限需另行准备。
+独立版使用原生 XLSX 结构写入和 openpyxl 只读核验。它核对工作表顺序、请求值、格式、未改动的文件部件及已缓存错误，输出 `preview.json` 单元格样本及 `verification.json` 核验回执。它不渲染版式或重算公式。仅另存新工作簿。为独立版使用单独的版本台账，保留旧版回执，历史表可用于标题查重。
 
-已有同名目录时安装器会停止。更新前先备份并移出旧目录，核对本地自定义内容后再安装。技能不自动跟随 GitHub 更新。
+同名目录存在时安装器停止。更新前先备份并移出旧目录，保留自定义内容，再运行安装器。如果之前在依赖检查阶段已经失败且没有安装目录，直接安装即可。技能不会自动跟随 GitHub 更新。
 
 ## 在 Codex 中安装
 
@@ -67,14 +67,14 @@ SKU名称用印尼语、不带编码、不超过30字符，核对实际发货组
 
 测试草稿1，正式准备表0；配置正式值并不执行发布。真实成功表和店铺数据留在业务目录，不随仓库发布。价格、库存和15克等已测试实例均不是未来批次默认值。
 
-## 运行条件
+## Codex 版运行条件
 
 - Codex 能访问本机文件及业务共享盘；上架表中的素材、PSD、成品路径使用当前账号可访问的 UNC 路径。
 - 制表需当前可用的 `spreadsheets:Spreadsheets` 技能、`load_workspace_dependencies` 工具及其提供的 Artifact Tool、Node 和 Python 依赖。技能不是独立运行的软件，也不附带这些运行时。
 - Python 脚本使用 Pillow、openpyxl（只读）和 lxml。优先使用 Codex 提供的依赖，不向同事电脑静默安装软件或修改运行时。
 - 新 PSD 的结构和分页须有实际检查证据；需要原生导出验证时还需可用的 Photoshop 环境。已有档案仅在文件版本匹配时复用。
 
-若同事的 Codex 没有上述表格能力，可以先计算和分配素材；完整制表需先补齐受支持的运行环境，不能把未验证的输出当作完成品。其他客户端尚未验证。
+若同事的 Codex 没有上述表格能力，可以先计算和分配素材；完整制表需先补齐受支持的运行环境，不能把未验证的输出当作完成品。WorkBuddy 请使用上面的独立版安装流程。
 
 ## 怎么使用
 
@@ -131,7 +131,7 @@ $jingzhi-listing
 
 头图含多个效果位时，全部位联合占用唯一图片。共用一个池的多头模板按“不同图片数÷头图位数”取整；这与每条链接的全部效果图数不同。单头多款池继续做完整匹配，多池多头暂不支持。跨模板排列有界搜索失败会停止，不冒称已算出全局最大。
 
-标题26～30个汉字、总字符不超过30；新链接需与指定同店历史及台账查重。参考同行标题会重新写作，按实际商品筛词。连续改表先解析本批最新版本，完成Artifact重开核验后显式登记；旧表和核验报告均保留。详情见[标题台账与表格版本](references/history-and-versions.md)。业务台账只记录准备过的表格，不代表商品已发布。
+标题26～30个汉字、总字符不超过30；新链接需与指定同店历史及台账查重。参考同行标题会重新写作，按实际商品筛词。连续改表先解析本批最新版本，按所用版本完成回读核验后显式登记；旧表和核验报告均保留。详情见[标题台账与表格版本](references/history-and-versions.md)。业务台账只记录准备过的表格，不代表商品已发布。
 
 SKU营销名由`sku_names`明确配置，例如`【试贴体验】1张`；改名不改变固定编码、数量、价格、库存和图位，不把示例词当成所有商品默认。 SKU名称不得含商品编码或短码，总长度不超过30个字符（含空格和标点）；相近图案用真实特征或前后款式区分，不能追加款号。
 
@@ -153,4 +153,4 @@ PSD、产品图、效果图、价格表、上架表基底、真实模板档案�
 python -m pytest tests -q
 ```
 
-完整开发测试需已有`pytest`，覆盖率统计另需`pytest-cov`；不要为运行测试向业务运行时静默安装包。`unittest discover`仍能运行旧用例及业务/状态测试，但不收集函数式多头测试，不能用它代替全套回归。真实Artifact集成测试的准备方式见[验证说明](references/verification.md)。未配置集成环境时对应测试会跳过；不能据此宣称制表引擎已通过验证。首次在同事电脑使用时，先用少量真实素材在隔离目录完成一轮分配、制表和精制预览核验。
+完整开发测试需已有`pytest`，覆盖率统计另需`pytest-cov`；不要为运行测试向业务运行时静默安装包。`unittest discover`仍能运行旧用例及业务/状态测试，但不收集函数式多头测试，不能用它代替全套回归。Codex 版真实 Artifact 集成测试的准备方式见[验证说明](references/verification.md)。未配置集成环境时对应测试会跳过；不能据此宣称制表引擎已通过验证。首次在同事电脑使用时，先用少量真实素材在隔离目录完成一轮分配、制表和精制预览核验。

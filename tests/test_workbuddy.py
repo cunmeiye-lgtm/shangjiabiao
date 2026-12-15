@@ -1,6 +1,8 @@
 """WorkBuddy packaging tests. All installed files live in a temporary profile."""
 
 import json
+import io
+from contextlib import redirect_stdout
 import importlib.util
 import zipfile
 import os
@@ -39,18 +41,13 @@ class WorkBuddyTests(unittest.TestCase):
         guide = (self.dest / "core/GUIDE.md").read_text(encoding="utf8")
         self.assertIn("tiktok-indonesia.md", guide)
         self.assertNotIn("load_workspace_dependencies", guide)
-        for path in [
-            *ROOT.glob("scripts/*.py"),
-            *ROOT.glob("scripts/*.mjs"),
-            *ROOT.glob("references/*.md"),
-        ]:
-            if path.name == "install_workbuddy.py":
-                continue
+        for file in installer.SCRIPTS:
+            path = ROOT / "scripts" / file
             out = self.dest / "core" / path.relative_to(ROOT)
             self.assertEqual(path.read_bytes(), out.read_bytes())
         self.assertEqual(
             {p.suffix for p in self.dest.rglob("*") if p.is_file()},
-            {".py", ".mjs", ".md"},
+            {".py", ".md", ".txt"},
         )
 
     def test_existing_install_or_empty_folder_protected(self):
@@ -99,89 +96,243 @@ class WorkBuddyTests(unittest.TestCase):
                 installer.main()
                 self.assertTrue(self.dest.is_dir())
 
-    @unittest.skipUnless(os.name == "nt", "Windows adapter")
-    def test_guards(self):
-        bridge = load_bridge()
-        src = self.root / "a.xlsx"
-        for job in (
-            {},
-            {"source": str(src), "output": str(src)},
-            {"source": str(src), "output": "relative.xlsx"},
+    def test_bridge_routing(self):
+        installer.assemble(self.dest)
+        src = ROOT / "skills" / installer.NAME / "scripts/bridge.py"
+        bridge = load_module("bridge", src)
+        with self.assertRaises(FileNotFoundError):
+            bridge.initialize()
+        with (
+            patch.object(sys, "version_info", (3, 10)),
+            self.assertRaises(RuntimeError),
         ):
-            with self.assertRaises(ValueError):
-                bridge.safe_job(job)
-        with self.assertRaises(ValueError):
-            bridge.check_report({"artifact_verified": False}, src)
-        with self.assertRaises(ValueError):
-            bridge.dispatch({}, ["unknown"])
-        with patch.object(bridge, "run") as run:
-            bridge.dispatch({"python": "python"}, ["allocate", "plan", "settings.json"])
+            bridge.initialize()
+        bridge.BASE = self.dest
+        bridge.CORE = self.dest / "core"
+        bridge.VENDOR = self.dest / "vendor"
+        with (
+            patch.dict(sys.modules),
+            patch.object(sys, "path", sys.path.copy()),
+            patch.object(sys, "argv", []),
+        ):
+            for name in ("native_book", "listing_state", "allocate", "business"):
+                sys.modules.pop(name, None)
+            output = io.StringIO()
+            with redirect_stdout(output):
+                bridge.main(["doctor"])
             self.assertEqual(
-                run.call_args.args[-3:],
-                (bridge.SCRIPTS / "allocate.py", "plan", "settings.json"),
+                json.loads(output.getvalue())["engine"], "workbuddy-native"
             )
+            for mode in ("allocate", "business", "listing_state"):
+                with (
+                    self.assertRaises(SystemExit) as result,
+                    redirect_stdout(io.StringIO()),
+                ):
+                    bridge.main([mode, "--help"])
+                self.assertEqual(result.exception.code, 0)
+            with self.assertRaises(ValueError):
+                bridge.main(["unknown"])
+            config = self.root / "job.json"
+            config.write_text("{}", encoding="utf8")
+            with self.assertRaises(ValueError):
+                bridge.main(["book", str(config), str(self.root / "output")])
 
-    @unittest.skipUnless(
-        os.name == "nt" and os.getenv("WB_INTEGRATION") == "1", "Windows Codex runtime"
-    )
-    def test_remote_install_and_book(self):
-        from test_preserve_xlsx import fixture
+    def test_without_desktop(self):
+        with patch.object(installer, "check"):
+            installer.install(self.dest)
+        cmd = [
+            sys.executable,
+            "-I",
+            "-B",
+            "-X",
+            "utf8",
+            str(self.dest / "scripts/bridge.py"),
+        ]
 
-        installer.install(self.dest)
-        entry = self.dest / "scripts/bridge.py"
-        cmd = [sys.executable, "-I", "-B", "-X", "utf8", str(entry)]
-        for mode in ("allocate", "business", "listing_state"):
-            subprocess.run(
-                [*cmd, mode, "--help"],
-                check=True,
+        def cli(*args, fail=False):
+            result = subprocess.run(
+                [*cmd, *map(str, args)],
                 cwd=self.root,
-                stdout=subprocess.DEVNULL,
+                env={
+                    **os.environ,
+                    "CODEX_HOME": str(self.root / "absent"),
+                    "PATH": "",
+                    "NODE_OPTIONS": "--not-a-real-option",
+                },
+                capture_output=True,
+                encoding="utf8",
             )
-        src = self.root / "sample.xlsx"
-        # The tiny preservation fixture lacks the calculation flags required by Spreadsheets.
-        seed = self.root / "seed.xlsx"
-        fixture(seed)
-        with zipfile.ZipFile(seed) as raw, zipfile.ZipFile(src, "x") as ready:
-            for name in raw.namelist():
-                data = raw.read(name)
-                if name == "xl/workbook.xml":
-                    data = data.replace(
-                        b"</workbook>",
-                        b'<calcPr calcMode="autoNoTable" iterate="1"/></workbook>',
-                    )
-                ready.writestr(name, data)
-        original = src.read_bytes()
+            self.assertEqual(result.returncode != 0, fail, result.stderr)
+            return result.stdout
+
+        rt = json.loads(cli("doctor"))
+        self.assertEqual(rt["engine"], "workbuddy-native")
+        for mode in ("allocate", "business", "listing_state"):
+            self.assertIn("usage", cli(mode, "--help"))
+        from test_listing_state import xlsx
+
+        src = self.root / "src.xlsx"
+        xlsx(src, [("S123", "独立版测试图案", "初始", 1)])
         out = self.root / "result.xlsx"
+        cfg = self.root / "config.json"
         job = dict(
             source=str(src),
             output=str(out),
             operation="patch",
-            headers={"SPU": ["编号", "保存草稿箱", "说明"]},
-            changes=[dict(sheet="SPU", cell="B2", expected=0, value=1)],
+            headers={"SPU": ["店铺Uid*", "标题*", "价格", "链接序号"]},
+            changes=[dict(sheet="SPU", cell="C2", expected="初始", value=9.87)],
         )
-        cfg = self.root / "job.json"
         cfg.write_text(json.dumps(job), encoding="utf8")
         work = self.root / "scratch"
-        bridge = load_bridge()
-        with (
-            patch.object(bridge, "CORE", self.dest / "core"),
-            patch.object(bridge, "SCRIPTS", self.dest / "core/scripts"),
-        ):
-            rt = bridge.runtime()
-            bridge.dispatch(rt, ["doctor"])
-            bridge.dispatch(rt, ["book", str(cfg), str(work)])
-            with self.assertRaises(FileExistsError):
-                bridge.dispatch(rt, ["book", str(cfg), str(work)])
-        self.assertEqual(original, src.read_bytes())
-        self.assertTrue(out.is_file())
-        self.assertFalse((work / "node_modules").exists())
-        self.assertTrue(
-            json.loads((work / "verification.json").read_text(encoding="utf8"))[
-                "artifact_verified"
-            ]
+        cli("book", cfg, work)
+        cli("book", cfg, work, fail=True)
+        receipt = work / "verification.json"
+        data = json.loads(receipt.read_text(encoding="utf8"))
+        self.assertTrue(data["native_verified"])
+        self.assertNotIn("artifact_verified", data)
+        args = [
+            "--state",
+            self.root / "ledger.json",
+            "--store-uid",
+            "S123",
+            "--batch-id",
+            "simple",
+        ]
+        cli(
+            "listing_state",
+            "register",
+            *args,
+            "--workbook",
+            out,
+            "--verification",
+            receipt,
+        )
+        self.assertIn(data["sha256"], cli("listing_state", "resolve", *args))
+        out.write_bytes(out.read_bytes() + b"drift")
+        cli("listing_state", "resolve", *args, fail=True)
+
+
+class NativeTests(unittest.TestCase):
+    def setUp(self):
+        from test_preserve_xlsx import fixture
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.tmp = Path(folder.name)
+        self.src = self.tmp / "source.xlsx"
+        self.out = self.tmp / "output.xlsx"
+        self.work = self.tmp / "work"
+        fixture(self.src)
+        self.job = dict(
+            source=str(self.src),
+            output=str(self.out),
+            operation="patch",
+            headers={"SPU": ["编号", "保存草稿箱", "说明"]},
+            changes=[dict(sheet="SPU", cell="B2", expected=0, value=True)],
+        )
+        self.native = load_module(
+            "native_book", ROOT / "skills" / installer.NAME / "scripts/native_book.py"
         )
 
+    def execute(self, **overrides):
+        return self.native.build({**self.job, **overrides}, self.work)
 
-def load_bridge():
-    path = ROOT / "skills" / installer.NAME / "scripts/bridge.py"
-    return load_module("bridge", path)
+    def test_patch(self):
+        original = self.src.read_bytes()
+        report = self.execute(previews=[dict(sheet="SPU", range="A1:C3")])
+        self.assertEqual(self.src.read_bytes(), original)
+        self.assertEqual(report["changed_cells"], 1)
+        self.assertTrue((self.work / "preview.json").is_file())
+        with zipfile.ZipFile(self.out) as book:
+            self.assertIn(b"<f>A2+1</f>", book.read("xl/worksheets/sheet1.xml"))
+            self.assertEqual(
+                book.read("customXml/item1.xml"), b"<notes>keep verbatim</notes>"
+            )
+        with self.assertRaises(FileExistsError):
+            self.execute()
+
+    def test_batch(self):
+        import openpyxl
+
+        rows = [
+            [1, 0, "00003"],
+            [2, False, " 中文 "],
+            [3, None, "contoh"],
+            [4, True, 3.65],
+        ]
+        report = self.execute(
+            operation="batch", sheets={"SPU": dict(rows=rows, seed_rows=[2])}
+        )
+        self.assertEqual(report["changed_cells"], 12)
+        book = openpyxl.load_workbook(self.out, read_only=True)
+        try:
+            self.assertEqual(list(book["SPU"].values)[1:], list(map(tuple, rows)))
+        finally:
+            book.close()
+
+    def test_source_guard(self):
+        for updates in [
+            dict(output=str(self.src)),
+            dict(output="relative.xlsx"),
+            dict(source_sha256="bad"),
+            dict(replace_input=True),
+        ]:
+            with self.assertRaises(ValueError):
+                self.execute(**updates)
+        self.assertFalse(self.out.exists())
+
+    def test_bad_values(self):
+        for i, value in enumerate(["=1+1", ["bad"], float("nan")]):
+            self.work = self.tmp / f"fail{i}"
+            with self.assertRaises(ValueError):
+                self.execute(changes=[dict(sheet="SPU", cell="B2", value=value)])
+            self.assertFalse(self.out.exists())
+            self.assertFalse((self.work / "verification.json").exists())
+
+    def test_receipt_binding(self):
+        import listing_state
+
+        report = self.execute()
+        receipt = self.work / "verification.json"
+        with self.assertRaises(ValueError):
+            listing_state._verification(receipt, self.out, report["sha256"])
+        with self.assertRaises(ValueError):
+            self.native.verify_receipt(receipt, self.out, "0" * 64)
+        receipt.write_text(
+            json.dumps({**report, "native_verified": False}), encoding="utf8"
+        )
+        with self.assertRaises(ValueError):
+            self.native.verify_receipt(receipt, self.out, report["sha256"])
+
+    def test_readback_failure_never_publishes(self):
+        with patch.object(self.native, "readback", side_effect=ValueError("changed")):
+            with self.assertRaisesRegex(ValueError, "changed"):
+                self.execute()
+        self.assertFalse(self.out.exists())
+        self.assertFalse((self.work / "verification.json").exists())
+
+    def test_error_cache_blocks_output(self):
+        seed = self.tmp / "error.xlsx"
+        with zipfile.ZipFile(self.src) as known, zipfile.ZipFile(seed, "x") as dest:
+            for entry in known.namelist():
+                data = known.read(entry).replace(
+                    b'<c r="A3"><f>A2+1</f><v>2</v></c>',
+                    b'<c r="A3" t="e"><f>1/0</f><v>#DIV/0!</v></c>',
+                )
+                dest.writestr(entry, data)
+        with self.assertRaisesRegex(ValueError, "公式"):
+            self.execute(source=str(seed))
+        self.assertFalse(self.out.exists())
+
+    def test_drift_after_prepare(self):
+        prepare = self.native.native.prepare
+
+        def changed(job, work):
+            record = prepare(job, work)
+            self.src.write_bytes(b"modified")
+            return record
+
+        with patch.object(self.native.native, "prepare", side_effect=changed):
+            with self.assertRaisesRegex(ValueError, "快照"):
+                self.execute()
+        self.assertFalse(self.out.exists())
