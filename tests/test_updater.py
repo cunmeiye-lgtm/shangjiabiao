@@ -240,6 +240,8 @@ def test_pair_upgrade_end_to_end(tmp_path, monkeypatch):
     home.mkdir()
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("PIP_NO_INDEX", "1")
+    monkeypatch.setenv("PRICING_CERT",str(tmp_path/"missing.crt"))
+    monkeypatch.setenv("PRICING_TOKEN","invalid-offline-fixture")
     if Path.home() != home:
         pytest.fail("Isolated user profile not active")
     preflight = [*up.PYTHON, repo / "scripts/install_workbuddy.py", "--probe"]

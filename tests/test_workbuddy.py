@@ -91,7 +91,8 @@ class WorkBuddyTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 2)
 
-    def test_cli(self):
+    @patch.object(installer,"setup_pricing")
+    def test_cli(self,setup_pricing):
         with (
             patch.object(sys, "platform", "win32"),
             patch.object(installer, "check"),
@@ -100,9 +101,11 @@ class WorkBuddyTests(unittest.TestCase):
             with patch.object(sys, "argv", ["setup", "--check"]):
                 installer.main()
                 self.assertFalse(self.dest.exists())
+                setup_pricing.assert_not_called()
             with patch.object(sys, "argv", ["setup"]):
                 installer.main()
                 self.assertTrue(self.dest.is_dir())
+                setup_pricing.assert_called_once_with(self.dest)
 
     def test_bridge_routing(self):
         installer.assemble(self.dest)

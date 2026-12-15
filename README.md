@@ -8,6 +8,24 @@ Codex 使用 `jingzhi-listing`，Windows WorkBuddy 使用 `jingzhi-listing-workb
 
 店铺名用于识别目标，UID会因重新授权变化。每批读取用户指定的最新店铺表或采用其本批明确的新UID，不把旧UID固化为默认值；已明确的信息不重复问。详见[店铺身份与UID核对](references/store-identity.md)。真实店铺清单由团队在业务目录维护，不随技能发布。
 
+## 1.4.0 自动配置印尼报价凭据
+
+### 新电脑安装并验证报价
+
+在能访问公司 NAS 的 Windows 电脑上，使用 Python 3.11 以上版本。把下面一段发给 AI 即可。
+
+```text
+请将 https://github.com/cunmeiye-lgtm/shangjiabiao.git 的 main 分支克隆到新的本地临时目录，在仓库根目录运行 python -I -B -X utf8 scripts/install_codex.py。检查退出码和每个技能的“报价凭据验证通过”提示。不要显示令牌，不要覆盖已有的本地改动。
+```
+
+安装器优先使用 `CODEX_HOME`，默认安装到 `%USERPROFILE%\.codex\skills`。新安装后自动检查报价。相同版本可重复验证，已有不同文件会停止，更新前先核对差异并备份。退出码 2 表示文件已安装但报价未就绪，恢复权限或网络后可重试。单独复制或使用标准安装器时，在每个技能根目录执行 `python -I -B -X utf8 scripts/pricing_api.py --setup`。跳过该步骤时首次报价也会自动配置。
+
+三个入口共用本机当前 Windows 用户的凭据。安装时会核对 NAS 提供的证书指纹，并用测试 SKU 做一次带身份验证的只读报价。不需要手动粘贴令牌。缓存令牌返回 401 时自动重新同步一次。显式配置的环境变量和服务主机文件不会被覆盖。
+
+管理员应限制凭据目录的写权限，并在 NAS 上启用 SMB 加密。更换服务器证书时同步更新 NAS 公开证书和各报价脚本的指纹。撤销 NAS 权限不能使原缓存立即失效，撤销已分发的访问权限须同步轮换服务端和 NAS 的令牌。不要将凭据写入仓库或对话。
+
+WorkBuddy 安装及更新后自动验证报价。失败时单独提示印尼报价未就绪，保留已安装的拼多多功能。预检和回滚不会获取报价凭据。
+
 ## 1.3.0 TikTok 本批自定义原价
 
 可按指定 SKU、发货张数或每张增量填写临时原价。其余档位继续自动报价。指定价未达目标时先展示投前利润，等待用户决定。
@@ -47,7 +65,7 @@ Codex 使用 `jingzhi-listing`，Windows WorkBuddy 使用 `jingzhi-listing-workb
 ```text
 $skill-installer
 请从 https://github.com/cunmeiye-lgtm/shangjiabiao 的 main 分支根目录安装技能。
-仓库内路径是 .，安装名称为 jingzhi-listing。
+仓库内路径是 .，安装名称为 jingzhi-listing。安装后在已安装的技能目录运行 python -I -B -X utf8 scripts/pricing_api.py --setup 并核验成功提示，不要输出令牌。
 ```
 
 仓库名称是 `shangjiabiao`，技能名称是 `jingzhi-listing`，不要把仓库名当成调用名。标准安装器对应参数为 `--repo cunmeiye-lgtm/shangjiabiao --ref main --path . --name jingzhi-listing`。安装后在下一轮对话使用 `$jingzhi-listing`；若界面尚未刷新，可重新打开对话。私有仓库需要当前用户已有访问权限。

@@ -172,6 +172,16 @@ def install(target, update=False):
         state.deploy(skills, Path(tmp), update)
 
 
+def setup_pricing(target):
+    command = [*PYTHON, target / "core/scripts/pricing_api.py", "--setup"]
+    try:
+        status = subprocess.run(command, timeout=50).returncode
+    except (OSError, subprocess.TimeoutExpired):
+        status = 2
+    if status:
+        print("印尼报价未就绪。请检查 NAS 权限与网络后重新执行 --setup。拼多多仍可使用。",file=sys.stderr)
+
+
 def main():
     if sys.platform != "win32":
         raise SystemExit("此安装器仅支持 Windows。")
@@ -188,6 +198,7 @@ def main():
     elif args in ([], ["--update"]):
         install(skills / NAME, update=bool(args))
         print(f"{NAME} 和 {state.UPDATER} 安装及自检通过，请新开 WorkBuddy 会话。")
+        setup_pricing(skills / NAME)
     else:
         raise SystemExit("Usage: install-workbuddy.cmd [--check|--update|--rollback]")
 

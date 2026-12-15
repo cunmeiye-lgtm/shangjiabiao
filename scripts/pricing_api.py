@@ -1,6 +1,10 @@
 """Validated read-only listing quotes. Uses only Python's standard library."""
 
 import argparse
+import ctypes
+from ctypes import wintypes
+import hashlib
+import stat
 from http.client import HTTPException, HTTPSConnection
 import json
 import os
@@ -20,39 +24,224 @@ def _check(ok, message="报价响应与请求不符，整批停止写表"):
         raise ValueError(message)
 
 
+NAS = Path(r"\\192.168.10.35\运营\售价计算\ListingPricingAccess")
+PIN = "48c558f8016f5fe0e369437eba08a9a1e0dfc8cbd1621091e4fc6b84b716adc6"
+TARGET = "JingzhiPricing/192.168.10.22:8765/v1"
+GENERIC = 1
+LOCAL_MACHINE = 2
+NOT_FOUND = 1168
+
+
+class _Credential(ctypes.Structure):
+    """Windows CREDENTIALW. Generic credentials use an application-defined blob."""
+
+    _fields_ = [
+        ("flags", wintypes.DWORD),
+        ("type", wintypes.DWORD),
+        ("target", wintypes.LPWSTR),
+        ("comment", wintypes.LPWSTR),
+        ("modified", wintypes.FILETIME),
+        ("size", wintypes.DWORD),
+        ("blob", ctypes.c_void_p),
+        ("persist", wintypes.DWORD),
+        ("count", wintypes.DWORD),
+        ("attributes", ctypes.c_void_p),
+        ("alias", wintypes.LPWSTR),
+        ("user", wintypes.LPWSTR),
+    ]
+
+
+def _vault():
+    _check(
+        sys.platform == "win32",
+        "自动配置需要 Windows，其他系统请设置 PRICING_TOKEN 和 PRICING_CERT",
+    )
+    dll = ctypes.WinDLL("Advapi32.dll", use_last_error=True)
+    ptr = ctypes.POINTER(_Credential)
+    dll.CredReadW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.POINTER(ptr),
+    ]
+    dll.CredWriteW.argtypes = [ptr, wintypes.DWORD]
+    dll.CredFree.argtypes = [ctypes.c_void_p]
+    dll.CredFree.restype = None
+    return dll
+
+
+def _load():
+    vault = _vault()
+    ptr = ctypes.POINTER(_Credential)()
+    if not vault.CredReadW(TARGET, GENERIC, 0, ctypes.byref(ptr)):
+        if ctypes.get_last_error() == NOT_FOUND:
+            return None
+        raise ValueError("Windows 凭据管理器读取失败")
+    try:
+        data = ctypes.string_at(ptr.contents.blob, ptr.contents.size)
+        token, _, der = data.partition(b"\n")
+        return token.decode("ascii", errors="replace"), der
+    finally:
+        vault.CredFree(ptr)
+
+
+def _save(pair):
+    key, der = pair
+    payload = key.encode("ascii") + b"\n" + der
+    _check(len(payload) <= 2560, "报价凭据长度超过 Windows 限制")
+    buf = ctypes.create_string_buffer(payload)
+    record = _Credential(
+        type=GENERIC,
+        target=TARGET,
+        user="listing-prices",
+        persist=LOCAL_MACHINE,
+        size=len(payload),
+        blob=ctypes.cast(buf, ctypes.c_void_p),
+    )
+    _check(_vault().CredWriteW(ctypes.byref(record), 0), "Windows 凭据管理器写入失败")
+
+
+def _nas_file(name, limit):
+    path = NAS / name
+    for entry in (NAS, path):
+        if (
+            entry.is_symlink()
+            or getattr(entry.lstat(), "st_file_attributes", 0)
+            & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            raise ValueError("NAS 凭据不能使用链接")
+    if not path.is_file():
+        raise ValueError("NAS 凭据文件无效")
+    with path.open("rb") as stream:
+        raw = stream.read(limit + 1)
+    _check(len(raw) <= limit, "NAS 文件过大")
+    return raw.decode("ascii").strip()
+
+
+def _from_nas():
+    try:
+        pem = _nas_file("server.crt", 4096)
+        der = ssl.PEM_cert_to_DER_cert(pem)
+        _check(hashlib.sha256(der).hexdigest() == PIN, "证书指纹不符")
+        key = _nas_file("api.key", 512)
+        _check(re.fullmatch(r"[A-Za-z0-9_-]{64}", key), "凭据格式不符")
+        return key, der
+    except (OSError, ValueError):
+        raise ValueError(
+            f"无法读取或核对 NAS 报价凭据，请检查 {NAS} 的权限、令牌与证书指纹"
+        ) from None
+
+
+def _local():
+    # Explicit settings and the service host's managed files are never overwritten.
+    key = os.environ.get("PRICING_TOKEN")
+    cert = os.environ.get("PRICING_CERT")
+    if not key and not cert:
+        try:
+            if not (SECURE / "api.key").is_file():
+                return None
+            key = (SECURE / "api.key").read_text("ascii").strip()
+        except PermissionError:
+            return None
+    token = key or (SECURE / "api.key").read_text("ascii").strip()
+    _check(re.fullmatch(r"[!-~]{32,512}", token), "报价令牌无效")
+    return token, ssl.create_default_context(cafile=cert or str(SECURE / "server.crt"))
+
+
+def _context(pair):
+    key, der = pair
+    _check(hashlib.sha256(der).hexdigest() == PIN, "缓存证书与服务不匹配")
+    return key, ssl.create_default_context(cadata=ssl.DER_cert_to_PEM_cert(der))
+
+
+class Unauthorized(ValueError):
+    pass
+
+
+def _request(auth, raw):
+    key, context = auth
+    conn = HTTPSConnection(HOST, 8765, context=context, timeout=30)
+    try:
+        conn.request(
+            "POST",
+            "/v1/quotes",
+            body=raw,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": "Bearer " + key,
+            },
+        )
+        res = conn.getresponse()
+        if res.status == 401:
+            raise Unauthorized("报价 HTTP 401，请检查访问权限")
+        _check(res.status == 200, f"报价 HTTP {res.status}，请检查鉴权、请求和规则版本")
+        payload = res.read(2 * MAX_BODY + 1)
+        _check(len(payload) <= 2 * MAX_BODY, "报价响应过大")
+        return json.loads(payload)
+    finally:
+        conn.close()
+
+
+def _probe(auth):
+    # A synthetic override tests authentication even before Shopee tariffs exist.
+    body = {
+        "platform": "shopee_id",
+        "items": [{"sku": "PRICING-CHECK", "override": "10000"}],
+    }
+    response = _request(auth, json.dumps(body).encode())
+    _check(
+        isinstance(response, dict)
+        and response.get("ready") is True
+        and response.get("platform") == "shopee_id"
+        and response.get("version"),
+        "报价接口验证失败",
+    )
+    items = response.get("items")
+    _check(
+        isinstance(items, list)
+        and len(items) == 1
+        and isinstance(items[0], dict)
+        and items[0].get("sku") == "PRICING-CHECK"
+        and items[0].get("source") == "override"
+        and items[0].get("price") == 10000
+        and items[0].get("currency") == "IDR"
+        and items[0].get("quantity") == 1,
+        "报价接口回传内容不符",
+    )
+
+
+def _call(raw=None):
+    try:
+        explicit = _local()
+        if explicit is not None:
+            return _probe(explicit) if raw is None else _request(explicit, raw)
+        cached = _load()
+        if (
+            cached
+            and re.fullmatch(r"[A-Za-z0-9_-]{64}", cached[0])
+            and hashlib.sha256(cached[1]).hexdigest() == PIN
+        ):
+            auth = _context(cached)
+            try:
+                return _probe(auth) if raw is None else _request(auth, raw)
+            except Unauthorized:
+                pass  # Only a rejected managed token permits one refresh.
+        pair = _from_nas()
+        auth = _context(pair)
+        _probe(auth)
+        _save(pair)
+        if raw is not None:
+            return _request(auth, raw)
+    except (HTTPException, OSError, UnicodeError, json.JSONDecodeError):
+        raise ValueError(
+            "报价服务连接、凭据存储或响应异常，请检查局域网服务和证书"
+        ) from None
+
+
 def _post(body):
     raw = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
     _check(len(raw) <= MAX_BODY, "请求超过 1 MiB，请缩小批次")
-    try:
-        key = (
-            os.environ.get("PRICING_TOKEN")
-            or (SECURE / "api.key").read_text("ascii").strip()
-        )
-        _check(re.fullmatch(r"[!-~]{32,512}", key), "报价令牌无效")
-        cert = os.environ.get("PRICING_CERT") or str(SECURE / "server.crt")
-        context = ssl.create_default_context(cafile=cert)
-        conn = HTTPSConnection(HOST, 8765, context=context, timeout=30)
-        try:
-            conn.request(
-                "POST",
-                "/v1/quotes",
-                body=raw,
-                headers={
-                    "Content-Type": "application/json",
-                    "Authorization": "Bearer " + key,
-                },
-            )
-            res = conn.getresponse()
-            _check(
-                res.status == 200, f"报价 HTTP {res.status}，请检查鉴权、请求和规则版本"
-            )
-            payload = res.read(2 * MAX_BODY + 1)
-            _check(len(payload) <= 2 * MAX_BODY, "报价响应过大")
-            return json.loads(payload)
-        finally:
-            conn.close()
-    except (HTTPException, OSError, UnicodeError, json.JSONDecodeError):
-        raise ValueError("报价连接或响应异常，请检查局域网服务、令牌和证书") from None
+    return _call(raw)
 
 
 def _validate(data):
@@ -331,9 +520,15 @@ def quote_all(batches):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("input", type=Path)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("input", type=Path, nargs="?")
+    group.add_argument("--setup", action="store_true", help="自动获取并验证报价凭据")
     args = parser.parse_args(argv)
     try:
+        if args.setup:
+            _call()
+            print("报价凭据验证通过。")
+            return 0
         data = json.loads(args.input.read_text("utf-8-sig"))
         result = quote_all(data if isinstance(data, list) else [data])
         print(json.dumps(result, ensure_ascii=False, allow_nan=False))
