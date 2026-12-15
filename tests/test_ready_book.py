@@ -8,6 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import ready_book as rb
+import pricing_api
 
 TITLE = "彩色纹身贴粉色花朵绿叶水彩晕染飘落花瓣锁骨贴纸清新温柔风"
 
@@ -248,3 +249,99 @@ def test_strict_readback(setup, monkeypatch, tmp_path):
     Path(job["output"]).write_bytes(b"new")
     with pytest.raises(ValueError):
         rb.verify(dr)
+
+
+@pytest.mark.parametrize("setup", ["pdd"], indirect=True)
+def test_pdd_keeps_manual_prices_and_never_calls_api(setup, monkeypatch):
+    cfg, _, _ = setup
+    monkeypatch.setattr(pricing_api, "_post", lambda _: pytest.fail())
+    job = rb.plan(cfg)[0]
+    assert "pricing_version" not in job
+    assert job["sheets"]["SKU"]["rows"][0][5:9] == [4.77, 3.77, 100, 95]
+    with pytest.raises(ValueError):
+        rb.plan(dict(cfg, pricing={"stores": {}, "sizes": {}, "discount_percent": 70}))
+
+
+@pytest.fixture
+def priced(setup):
+    cfg, _, _ = setup
+    cfg["pricing"] = dict(
+        stores={"S123": "甲店", "S234": "乙店"}, sizes={"AA01": "O"}, discount_percent=0
+    )
+    for row in cfg["groups"]["a"]["skus"]:
+        row[4] = None
+    return cfg
+
+
+@pytest.mark.parametrize("setup", ["tiktok-id"], indirect=True)
+def test_quote_by_store_and_lock_version(priced, monkeypatch, tmp_path):
+    cfg = priced
+    calls = []
+
+    def post(request):
+        calls.append(request)
+        start = len(calls) * 10
+        rows = [
+            dict(
+                item,
+                price=(start + i) * 1000,
+                quantity=i + 1,
+                currency="IDR",
+                activity_idr=5000,
+            )
+            for i, item in enumerate(request["items"])
+        ]
+        return dict(request, ready=True, items=rows, version="a" * 64)
+
+    monkeypatch.setattr(pricing_api, "_post", post)
+    job = rb.prepare(cfg, tmp_path / "priced")
+    expected = dict(
+        platform="tiktok_id",
+        sizes={"AA01": "O"},
+        discount_percent=0,
+        items=[dict(sku="AA01"), dict(sku="AA01*2")],
+    )
+    assert calls == [
+        dict(expected, store="甲店"),
+        dict(expected, store="乙店", version="a" * 64),
+    ]
+    assert job["pricing_version"] == "a" * 64
+    rows = job["sheets"]["SKU"]["rows"]
+    assert [r[5:7] for r in rows] == [[n * 1000, 200] for n in (10, 11, 20, 21)]
+    assert all(r[4] is None for r in cfg["groups"]["a"]["skus"])
+
+
+@pytest.mark.parametrize("setup", ["tiktok-id"], indirect=True)
+def test_unpriced_group_blocks_prepare(priced, monkeypatch, tmp_path):
+    cfg = priced
+    cfg["pricing"]["version"] = "b" * 64
+    cfg["pricing"]["sizes"]["AA02"] = "O"
+    group = cfg["groups"]["a"]
+    group["codes"].append("AA02")
+    code = "AA01*2+AA02*2"
+    group["skus"][1][0] = code
+
+    def quote(request):
+        assert request["version"] == "b" * 64
+        assert request["items"][1] == dict(sku=code, quantity=4)
+        raise ValueError("quantity_unpriced")
+
+    monkeypatch.setattr(pricing_api, "quote", quote)
+    with pytest.raises(ValueError, match="quantity_unpriced"):
+        rb.prepare(cfg, tmp_path / "priced")
+    assert not (tmp_path / "priced").exists()
+
+
+@pytest.mark.parametrize("setup", ["tiktok-id"], indirect=True)
+def test_invalid_pricing_config(priced, monkeypatch):
+    cfg = priced
+    monkeypatch.setattr(pricing_api, "_post", lambda _: pytest.fail())
+    for change in [dict(stores={}), dict(sizes={}), dict(token="not allowed")]:
+        with pytest.raises(ValueError):
+            rb.plan(dict(cfg, pricing={**cfg["pricing"], **change}))
+    pricing = {k: v for k, v in cfg["pricing"].items() if k != "discount_percent"}
+    with pytest.raises(ValueError):
+        rb.plan(dict(cfg, pricing=pricing))
+    cfg["groups"]["a"]["skus"][1][4] = 999
+    with pytest.raises(ValueError):
+        rb.plan(cfg)

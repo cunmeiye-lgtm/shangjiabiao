@@ -136,6 +136,10 @@ def render(source_text: str, filename: str) -> str:
     elif filename == "business-rules.md":
         text = text.replace("后续交给workbook.mjs", "后续交给 `book`")
     elif filename == "tiktok-indonesia.md":
+        text = text.replace(
+            "python -X utf8 scripts/pricing_api.py",
+            r"& $py -I -B -X utf8 (Join-Path $rt.core 'scripts\pricing_api.py')",
+        )
         text = text.replace("使用当前表格技能和", "使用")
         text = _section(
             text,

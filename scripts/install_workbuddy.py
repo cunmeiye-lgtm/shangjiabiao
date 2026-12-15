@@ -17,6 +17,7 @@ NAME = state.NAME
 SCRIPTS = (
     "allocate.py",
     "business.py",
+    "pricing_api.py",
     "listing_state.py",
     "materials.py",
     "preserve_xlsx.py",

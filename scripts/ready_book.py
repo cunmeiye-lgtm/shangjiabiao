@@ -1,4 +1,4 @@
-"""Compile and check mode-1 jobs. No Photoshop, network API or publishing client."""
+"""Compile and check mode-1 jobs, with optional read-only TikTok quotes."""
 
 import argparse
 from collections import defaultdict
@@ -76,15 +76,21 @@ def seed(src, hdr):
     return base
 
 
-def sku_rows(group, hdr, count):
+def tiktok_quantities(specs):
+    return {
+        "+".join(business.fixed_code({k: v}) for k, v in spec.items()): sum(
+            spec.values()
+        )
+        for spec in specs
+    }
+
+
+def sku_rows(group, hdr, count, auto_price=False):
     codes = group["codes"]
     require(isinstance(codes, list) and codes, "缺少实际款号")
     specs = business.sku_specs(codes, group.get("single_code", codes[0]))
     if hdr == TK_SKU:
-        allowed = {
-            "+".join(business.fixed_code({k: v}) for k, v in spec.items())
-            for spec in specs
-        }
+        allowed = tiktok_quantities(specs)
     else:
         allowed = {business.fixed_code(s) for s in specs}
     data = group["skus"]
@@ -119,6 +125,8 @@ def sku_rows(group, hdr, count):
                 and record["折扣"] <= 100,
                 "单买价或折扣错误",
             )
+        elif auto_price:
+            require(price is None, "自动报价时 TikTok 价格列必须填 null")
         else:
             require(positive(price), "IDR 必须为正整数")
     business.validate_sku_names(names, codes)
@@ -188,7 +196,7 @@ def product(base, group, counts, tk):
     }
 
 
-def build_groups(groups, base, hdr, tk):
+def build_groups(groups, base, hdr, tk, auto_price=False):
     reports, products, seen = {}, {}, {}
     folders = set()
     for name, g in groups.items():
@@ -204,7 +212,7 @@ def build_groups(groups, base, hdr, tk):
         folder = Path(row["图片路径"]) / images["brand"] / images["model"]
         require(folder not in folders, "重复成品目录，请复用同一组")
         folders.add(folder)
-        skus = sku_rows(g, hdr["SKU"], counts["sku"])
+        skus = sku_rows(g, hdr["SKU"], counts["sku"], auto_price)
         first = next(f["pixel_sha256"] for f in report["files"] if f["role"] == "main")
         if first in seen and seen[first] != g["codes"]:
             raise ValueError(f"{name} 和其他款首图相同，请核对是否串图")
@@ -245,10 +253,61 @@ def link_rows(cfg, hdr, products, tk):
     return {s: dict(rows=r, seed_rows=[2]) for s, r in [("SPU", spus), ("SKU", skus)]}
 
 
+def quote_tiktok(cfg, sheets):
+    import pricing_api
+
+    pricing = cfg["pricing"]
+    fields(pricing, "stores sizes discount_percent", "version")
+    stores, sizes = pricing["stores"], pricing["sizes"]
+    require(isinstance(stores, dict) and isinstance(sizes, dict), "缺少店铺或尺寸映射")
+    quantities = {}
+    for group in cfg["groups"].values():
+        codes = group["codes"]
+        require(all(c in sizes for c in codes), "请提供每个款号的尺寸档")
+        specs = business.sku_specs(codes, group.get("single_code", codes[0]))
+        quantities.update(tiktok_quantities(specs))
+
+    requests = defaultdict(dict)
+    rows = sheets["SKU"]["rows"]
+    for link_id, sku, *_ in rows:
+        uid = cfg["links"][link_id - 1]["uid"]
+        require(text(stores.get(uid)), "请提供店铺 UID 对应的店铺名")
+        requests[uid][sku] = dict(sku=sku, quantity=quantities[sku])
+
+    options = {k: v for k, v in pricing.items() if k != "stores"}
+    result = pricing_api.quote_all(
+        [
+            dict(
+                platform="tiktok_id",
+                store=stores[uid],
+                items=list(items.values()),
+                **options,
+            )
+            for uid, items in requests.items()
+        ]
+    )
+    prices = {
+        (uid, item["sku"]): item["price"]
+        for uid, batch in zip(requests, result["batches"], strict=True)
+        for item in batch["items"]
+    }
+
+    col = TK_SKU.index("价格")
+    priced = [
+        [*row[:col], prices[cfg["links"][row[0] - 1]["uid"], row[1]], *row[col + 1 :]]
+        for row in rows
+    ]
+    return {**sheets, "SKU": {**sheets["SKU"], "rows": priced}}, result["version"]
+
+
 def plan(cfg):
-    fields(cfg, "platform source output draft groups links", "history local_only")
+    fields(
+        cfg, "platform source output draft groups links", "history local_only pricing"
+    )
     hdr = headers(cfg["platform"])
     tk = cfg["platform"] == "tiktok-id"
+    auto_price = "pricing" in cfg
+    require(tk or not auto_price, "仅 TikTok 支持接口自动报价")
     require(type(cfg["draft"]) is int and cfg["draft"] in (0, 1), "请明确草稿值 0 或 1")
     require(
         isinstance(cfg["groups"], dict)
@@ -269,7 +328,7 @@ def plan(cfg):
     )
     digest = sha256(src)
     base = seed(src, hdr)
-    products, reports = build_groups(cfg["groups"], base, hdr, tk)
+    products, reports = build_groups(cfg["groups"], base, hdr, tk, auto_price)
     require(type(cfg.get("local_only", False)) is bool, "local_only 应为布尔值")
     if not cfg.get("local_only"):
         require(
@@ -277,6 +336,10 @@ def plan(cfg):
             "上架机需要共享 UNC 成品路径",
         )
     sheets = link_rows(cfg, hdr, products, tk)
+    metadata = {}
+    if auto_price:
+        sheets, version = quote_tiktok(cfg, sheets)
+        metadata = {"pricing_version": version}
     require(sha256(src) == digest, "基底发生变化")
     previews = [
         dict(sheet="SPU", range=r)
@@ -298,6 +361,7 @@ def plan(cfg):
         headers=hdr,
         sheets=sheets,
         previews=previews,
+        **metadata,
     )
     warnings = [w for r in reports.values() for w in r["warnings"]]
     if cfg.get("local_only"):
@@ -314,6 +378,7 @@ def plan(cfg):
             skus=len(sheets["SKU"]["rows"]),
             warnings=warnings,
             counts={name: r["counts"] for name, r in reports.items()},
+            **metadata,
         ),
     )
 

@@ -8,6 +8,10 @@ Codex 使用 `jingzhi-listing`，Windows WorkBuddy 使用 `jingzhi-listing-workb
 
 店铺名用于识别目标，UID会因重新授权变化。每批读取用户指定的最新店铺表或采用其本批明确的新UID，不把旧UID固化为默认值；已明确的信息不重复问。详见[店铺身份与UID核对](references/store-identity.md)。真实店铺清单由团队在业务目录维护，不随技能发布。
 
+## 1.2.0 印尼 TikTok 接口报价
+
+提供每款尺寸编码和本批活动优惠比例，按[印尼 TikTok 规则](references/tiktok-indonesia.md)调用局域网服务。成品图模式自动把报价填入 SKU 行。拼多多继续使用原价格表。
+
 ## 1.1.0 新增成品图只上架
 
 拼多多和 TikTok 印尼本土支持[模式 1 的目录与制表](references/ready-images.md)。可以复用已有成品或按用户确认的顺序整理散图，多家店共用一套图。按平台生成关联行、核对草稿值、图位与文件哈希，不启动上传。原有 PSD 套图流程保留。

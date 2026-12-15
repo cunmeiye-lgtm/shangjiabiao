@@ -40,6 +40,8 @@ class WorkBuddyTests(unittest.TestCase):
         self.assertEqual(list(self.dest.rglob("SKILL.md")), [self.dest / "SKILL.md"])
         guide = (self.dest / "core/GUIDE.md").read_text(encoding="utf8")
         self.assertIn("tiktok-indonesia.md", guide)
+        self.assertTrue((self.dest / "core/scripts/pricing_api.py").is_file())
+        self.assertIn(r"Join-Path $rt.core 'scripts\pricing_api.py'", (self.dest / "core/references/tiktok-indonesia.md").read_text("utf8"))
         self.assertNotIn("load_workspace_dependencies", guide)
         for file in installer.SCRIPTS:
             path = ROOT / "scripts" / file
