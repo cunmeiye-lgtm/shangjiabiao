@@ -64,6 +64,7 @@ def _validate(data):
         "discount_percent",
         "version",
         "quantity_table",
+        "manual",
     }
     _check(
         isinstance(data, dict)
@@ -75,10 +76,10 @@ def _validate(data):
     _check(
         isinstance(store, str) and store.strip() == store and store, "需要本批店铺名"
     )
-    tiers = data.get("sizes")
+    tiers = data.get("sizes", {})
     _check(
         isinstance(tiers, dict)
-        and tiers
+        and (tiers or PLATFORM == "shopee_id")
         and all(
             isinstance(v, str) and re.fullmatch("[A-P]", v) for v in tiers.values()
         ),
@@ -112,6 +113,115 @@ def _validate(data):
         _check(isinstance(data["version"], str) and data["version"], "报价版本为空")
 
 
+def _money(n):
+    return type(n) is int and 0 < n < 10**12
+
+
+def _manual_items(data):
+    items = data["items"]
+    if "manual" not in data:
+        return [{"sku": i["sku"]} for i in items]
+    rule = data["manual"]
+    keys = {"by_sku", "by_quantity", "linear", "confirmations"}
+    _check(isinstance(rule, dict) and rule and rule.keys() <= keys, "手动定价字段错误")
+    skus = {i["sku"] for i in items}
+    tiers = {str(i["quantity"]) for i in items}
+    for name, allowed in [("by_sku", skus), ("by_quantity", tiers)]:
+        if name in rule:
+            values = rule[name]
+            _check(
+                isinstance(values, dict)
+                and values
+                and values.keys() <= allowed
+                and all(_money(v) for v in values.values()),
+                f"{name} 未匹配本批规格或价格无效",
+            )
+    if "linear" in rule:
+        linear = rule["linear"]
+        _check(
+            isinstance(linear, dict)
+            and linear.keys() == {"first", "step"}
+            and _money(linear["first"])
+            and type(linear["step"]) is int
+            and 0 <= linear["step"] < 10**12,
+            "请指定正整数首价和非负整数增量",
+        )
+    if "confirmations" in rule:
+        codes = rule["confirmations"]
+        _check(
+            PLATFORM == "tiktok_id"
+            and isinstance(codes, dict)
+            and codes
+            and codes.keys() <= skus
+            and all(
+                isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v)
+                for v in codes.values()
+            ),
+            "请核对待确认的 SKU 和报价摘要",
+        )
+    return [_manual_row(rule, item["sku"], item["quantity"]) for item in items]
+
+
+def _manual_row(rule, sku, quantity):
+    price = rule.get("by_sku", {}).get(sku)
+    if price is None:
+        price = rule.get("by_quantity", {}).get(str(quantity))
+    if price is None and "linear" in rule:
+        linear = rule["linear"]
+        price = linear["first"] + (quantity - 1) * linear["step"]
+    confirmation = rule.get("confirmations", {}).get(sku)
+    if price is None:
+        _check(confirmation is None, "确认必须对应手动原价")
+        return {"sku": sku}
+    _check(_money(price), "指定原价超出范围")
+    return {
+        "sku": sku,
+        "override": str(price),
+        **({"confirmation": confirmation} if confirmation else {}),
+    }
+
+
+class PendingQuotes(ValueError):
+    def __init__(self, version, details):
+        self.version = version
+        super().__init__(details)
+
+
+def _pending(row, sent):
+    issue = f"{row['sku']} ({row['reason']})"
+    if "confirmation" not in row:
+        return issue
+    _check(
+        "override" in sent
+        and row.get("preview_price") == int(sent["override"])
+        and isinstance(row.get("profit_cny"), str)
+        and re.fullmatch("[0-9a-f]{64}", str(row["confirmation"]))
+    )
+    return (
+        f"{issue} 原价 Rp {row['preview_price']}，投前利润 ¥{row['profit_cny']}，"
+        f"待用户确认 confirmation={row['confirmation']}"
+    )
+
+
+def _check_override(row, sent):
+    if "override" not in sent:
+        _check(row.get("source") != "override" and "warning" not in row)
+        return
+    _check(
+        row.get("source") == "override" and row["price"] == int(sent["override"]),
+        "接口未按指定原价报价",
+    )
+    if PLATFORM == "tiktok_id":
+        _check(
+            isinstance(row.get("profit_cny"), str)
+            and re.fullmatch(r"-?\d+\.\d{6}", row["profit_cny"]),
+            "缺少投前利润",
+        )
+    _check(
+        ("warning" in row) == ("confirmation" in sent), "低利润报价尚未确认或确认已失效"
+    )
+
+
 def _verify(response, body, expected):
     _check(isinstance(response, dict) and isinstance(response.get("items"), list))
     rows = response["items"]
@@ -132,32 +242,50 @@ def _verify(response, body, expected):
         _check(row.get("sku") == item["sku"])
     if response.get("ready") is not True:
         errors = [
-            f"{row['sku']} ({row['reason']})" for row in rows if row.get("reason")
+            _pending(row, sent)
+            for row, sent in zip(rows, body["items"])
+            if row.get("reason")
         ]
-        raise ValueError(f"{body['store']} 报价待确认 " + ", ".join(errors))
-    for row, item in zip(rows, expected):
+        raise PendingQuotes(
+            version,
+            f"{body['store']} 报价待确认 version={version} " + ", ".join(errors),
+        )
+    for row, item, sent in zip(rows, expected, body["items"]):
         _check("reason" not in row and row.get("currency") == "IDR")
         _check(
             type(row.get("quantity")) is int and row["quantity"] == item["quantity"],
             "发货张数不符",
         )
         _check(type(row.get("price")) is int and row["price"] > 0, "缺少有效 IDR 原价")
+        _check_override(row, sent)
     return version
 
 
 def quote(data):
     """Quote one store. Keep expected quantities local, independently check service parsing."""
     _validate(data)
-    options = {k: v for k, v in data.items() if k != "items"}
+    options = {k: v for k, v in data.items() if k not in ("items", "manual")}
     items = data["items"]
+    expanded = _manual_items(data)
+    _check(
+        data.get("sizes") or all("override" in i for i in expanded),
+        "自动取价需要尺寸档",
+    )
+    issues = []
     rows = []
     for start in range(0, len(items), 1000):
         chunk = items[start : start + 1000]
-        body = {**options, "items": [{"sku": i["sku"]} for i in chunk]}
+        body = {**options, "items": expanded[start : start + 1000]}
         response = _post(body)
-        version = _verify(response, body, chunk)
+        try:
+            version = _verify(response, body, chunk)
+        except PendingQuotes as exc:
+            version = exc.version
+            issues.append(str(exc))
         options = {**options, "version": version}
         rows.extend(response["items"])
+    if issues:
+        raise PendingQuotes(version, "\n".join(issues))
     return {**response, "items": rows}
 
 
@@ -166,6 +294,7 @@ def quote_all(batches):
     version = None
     totals = {}
     results = []
+    issues = []
     for data in batches:
         _validate(data)
         _check(
@@ -173,7 +302,12 @@ def quote_all(batches):
             "同批优惠不一致",
         )
         _check(version is None or data.get("version", version) == version, "版本不一致")
-        res = quote({**data, "version": version} if version else data)
+        try:
+            res = quote({**data, "version": version} if version else data)
+        except PendingQuotes as exc:
+            version = exc.version
+            issues.append(str(exc))
+            continue
         version = res["version"]
         results.append(res)
         if data.get("quantity_table"):
@@ -183,6 +317,8 @@ def quote_all(batches):
                     totals.setdefault(n, row["price"]) == row["price"],
                     f"数量价格表 {n} 张有多个原价",
                 )
+    if issues:
+        raise PendingQuotes(version, "\n".join(issues))
     return {
         "ready": True,
         "version": version,

@@ -174,3 +174,146 @@ def test_https_and_cli(api, tmp_path, monkeypatch, capsys):
         conn.request.side_effect = OSError(key)
         assert api.main([str(path)]) != 0
         assert key not in capsys.readouterr().err
+
+
+def manual_reply(body):
+    r = reply(body)
+    return {
+        **r,
+        "items": [
+            {
+                **row,
+                "quantity": int(it["sku"].split("*")[-1]) if "*" in it["sku"] else 1,
+                "price": int(it.get("override", 30000)),
+                "source": "override" if "override" in it else "formula",
+                "profit_cny": "0.610000",
+            }
+            for row, it in zip(r["items"], body["items"])
+        ],
+    }
+
+
+def test_custom_tiers_mixed_and_linear(api):
+    items = [dict(sku="K1" if n == 1 else f"K1*{n}", quantity=n) for n in [1, 2, 4, 6]]
+    data = {**batch(api), "items": items}
+
+    def run(rule):
+        with patch.object(api, "_post", side_effect=manual_reply) as send:
+            rows = api.quote({**data, "manual": rule})["items"]
+            req = send.call_args.args[0]
+            assert "manual" not in req
+            assert all(
+                "override" not in row or type(row["override"]) is str
+                for row in req["items"]
+            )
+            return [i["price"] for i in rows]
+
+    assert run({"by_quantity": {"1": 48000, "2": 68000, "4": 108000, "6": 148000}}) == [
+        48000,
+        68000,
+        108000,
+        148000,
+    ]
+    assert run({"by_sku": {"K1": 51000}}) == [51000, 30000, 30000, 30000]
+    assert run(
+        {
+            "linear": {"first": 48000, "step": 20000},
+            "by_quantity": {"2": 67000},
+            "by_sku": {"K1*2": 69999},
+        }
+    ) == [48000, 69999, 108000, 148000]
+    assert all("override" not in row for row in items)
+    with patch.object(api, "_post", side_effect=manual_reply):
+        assert api.quote(data)["items"][0]["price"] == 30000
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        {},
+        {"other": 1},
+        {"by_sku": {"missing": 60000}},
+        {"by_quantity": {"1": 48000}},
+        {"by_quantity": {"2": 0}},
+        {"by_quantity": {"2": 1.1}},
+        {"by_quantity": {"2": True}},
+        {"linear": {"first": 50000}},
+        {"linear": {"first": 100, "step": -5}},
+        {"linear": {"first": 999999999999, "step": 1}},
+        {"by_sku": {"K1+K2": None}},
+        {"by_sku": {"K1+K2": 50000}, "confirmations": {"K1": "a" * 64}},
+        {"by_quantity": {"2": 48000}, "confirmations": {"K1+K2": True}},
+        {"confirmations": {"K1+K2": "a" * 64}},
+    ],
+)
+def test_invalid_manual_never_falls_back(api, rule):
+    with patch.object(api, "_post") as send, pytest.raises(ValueError):
+        api.quote({**batch(api), "manual": rule})
+    send.assert_not_called()
+
+
+def test_service_must_honor_custom_price(api):
+    data = {**batch(api), "manual": {"by_quantity": {"2": 48000}}}
+    with patch.object(api, "_post", side_effect=reply), pytest.raises(ValueError):
+        api.quote(data)
+    if api.PLATFORM == "shopee_id":
+        with patch.object(api, "_post", side_effect=manual_reply):
+            result = api.quote(
+                dict(data, sizes={}, items=[{"sku": "K1*2", "quantity": 2}])
+            )
+            assert result["items"][0]["price"] == 48000
+        return
+    token = "c" * 64
+    pending = {
+        **reply(data),
+        "ready": False,
+        "items": [
+            dict(
+                sku="K1+K2",
+                quantity=2,
+                currency="IDR",
+                reason="below_profit_target",
+                profit_cny="-0.120000",
+                preview_price=48000,
+                confirmation=token,
+            )
+        ],
+    }
+    with (
+        patch.object(
+            api, "_post", side_effect=lambda req: {**pending, "store": req["store"]}
+        ) as send,
+        pytest.raises(ValueError) as err,
+    ):
+        api.quote_all([data, {**data, "store": "店二"}])
+    assert send.call_count == 2
+    for word in ["店一", "店二", "48000", "-0.120000", "K1+K2", token, "v1"]:
+        assert word in str(err.value)
+    confirmed = {
+        **data,
+        "manual": {**data["manual"], "confirmations": {"K1+K2": token}},
+    }
+    with patch.object(
+        api, "_post", side_effect=lambda req: {**pending, "store": req["store"]}
+    ):
+        with pytest.raises(ValueError):
+            api.quote(confirmed)
+    with patch.object(api, "_post") as send:
+        send.return_value = {
+            **reply(data),
+            "items": [
+                dict(
+                    sku="K1+K2",
+                    quantity=2,
+                    currency="IDR",
+                    price=48000,
+                    source="override",
+                    warning="below_profit_target",
+                    profit_cny="-0.120000",
+                )
+            ],
+        }
+        assert api.quote(confirmed)["items"][0]["price"] == 48000
+        assert send.call_args.args[0]["items"][0]["confirmation"] == token
+        with pytest.raises(ValueError):
+            api.quote(data)

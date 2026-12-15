@@ -205,6 +205,39 @@ def test_unc(setup):
         rb.plan(cfg)
 
 
+@pytest.mark.parametrize("setup", ["tiktok-id"], indirect=True)
+def test_scope_manual_by_store(priced, monkeypatch):
+    def send(body):
+        return dict(
+            body,
+            ready=True,
+            version="v",
+            items=[
+                dict(
+                    sku=it["sku"],
+                    currency="IDR",
+                    quantity=n,
+                    price=int(it.get("override", 60000)),
+                    source="override" if "override" in it else "formula",
+                    profit_cny="1.000000",
+                )
+                for n, it in enumerate(body["items"], 1)
+            ],
+        )
+
+    monkeypatch.setattr(pricing_api, "_post", send)
+    priced["pricing"]["manual_by_uid"] = {"S123": {"by_quantity": {"1": 52000}}}
+    rows = rb.plan(priced)[0]["sheets"]["SKU"]["rows"]
+    assert [r[5] for r in rows] == [52000, 60000, 60000, 60000]
+    priced["pricing"]["manual_by_uid"] = {"S999": {"by_quantity": {"1": 52000}}}
+    with pytest.raises(ValueError):
+        rb.plan(priced)
+    del priced["pricing"]["manual_by_uid"]
+    priced["pricing"]["manual"] = {"linear": {"first": 50000, "step": 20000}}
+    rows = rb.plan(priced)[0]["sheets"]["SKU"]["rows"]
+    assert [r[5] for r in rows] == [50000, 70000] * 2
+
+
 def test_multipack():
     g = dict(
         codes=["AA01", "AA02"],

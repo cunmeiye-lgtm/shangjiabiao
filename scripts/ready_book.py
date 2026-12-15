@@ -257,7 +257,7 @@ def quote_tiktok(cfg, sheets):
     import pricing_api
 
     pricing = cfg["pricing"]
-    fields(pricing, "stores sizes discount_percent", "version")
+    fields(pricing, "stores sizes discount_percent", "version manual manual_by_uid")
     stores, sizes = pricing["stores"], pricing["sizes"]
     require(isinstance(stores, dict) and isinstance(sizes, dict), "缺少店铺或尺寸映射")
     quantities = {}
@@ -274,7 +274,16 @@ def quote_tiktok(cfg, sheets):
         require(text(stores.get(uid)), "请提供店铺 UID 对应的店铺名")
         requests[uid][sku] = dict(sku=sku, quantity=quantities[sku])
 
-    options = {k: v for k, v in pricing.items() if k != "stores"}
+    options = {k: v for k, v in pricing.items() if k not in ("stores", "manual_by_uid")}
+    scoped = pricing.get("manual_by_uid", {})
+    if "manual_by_uid" in pricing:
+        require(
+            "manual" not in pricing
+            and isinstance(scoped, dict)
+            and scoped
+            and scoped.keys() <= requests.keys(),
+            "请按本批 UID 指定手动价，不能同时设置全店手动价",
+        )
     result = pricing_api.quote_all(
         [
             dict(
@@ -282,6 +291,7 @@ def quote_tiktok(cfg, sheets):
                 store=stores[uid],
                 items=list(items.values()),
                 **options,
+                **({"manual": scoped[uid]} if uid in scoped else {}),
             )
             for uid, items in requests.items()
         ]
