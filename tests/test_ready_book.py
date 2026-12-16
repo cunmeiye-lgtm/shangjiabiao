@@ -82,11 +82,100 @@ def setup(request, tmp_path, monkeypatch):
     )
     report = dict(
         counts=dict(main=5, detail=2, sku=2, white=1),
-        files=[dict(relative="x", sha256="a", role="main", pixel_sha256="p")],
+        files=[
+            dict(
+                relative="x",
+                sha256="a",
+                role="main",
+                pixel_sha256="p",
+                width=1254,
+                height=1254,
+                source="front.png",
+            )
+        ],
         warnings=[],
     )
     monkeypatch.setattr(rb.ready_images, "validate", lambda images, **kw: report)
     return data, book, report
+
+
+@pytest.mark.parametrize("setup", ["tiktok-id"], indirect=True)
+@pytest.mark.parametrize("draft", [0, 1])
+def test_reject_all_bad_mains_before_quote_or_copy(
+    priced, draft, tmp_path, monkeypatch
+):
+    cfg = {**priced, "draft": draft}
+    group = cfg["groups"]["a"]
+    root = str(tmp_path / "second")
+    cfg["groups"]["b"] = {**group, "images": {**group["images"], "root": root}}
+    cfg["links"].append(dict(uid="S345", group="b", title="Stiker Tato Bunga"))
+
+    def inspect(images, *, copy=False):
+        assert not copy
+        second = images["root"] == root
+        sizes = (
+            [(1000, 1000), (1500, 900)]
+            if second
+            else [(1000, 1000), (1054, 1492), (1280, 1824)]
+        )
+        files = [
+            dict(
+                role="main",
+                width=w,
+                height=h,
+                pixel_sha256=str(i),
+                relative=f"主图/images/主图_{i:02}.png",
+                source=str(Path(images["root"]) / f"photo{i}.png"),
+            )
+            for i, (w, h) in enumerate(sizes, 1)
+        ]
+        return dict(
+            files=files, counts=dict(main=len(files), detail=2, sku=2), warnings=[]
+        )
+
+    monkeypatch.setattr(rb.ready_images, "validate", inspect)
+    monkeypatch.setattr(rb, "quote_tiktok", lambda *_: pytest.fail("提前报价"))
+    with pytest.raises(ValueError, match="1:1") as exc:
+        rb.prepare(cfg, tmp_path / "job")
+    msg = str(exc.value)
+    assert all(
+        s in msg
+        for s in (
+            "链接 1、2",
+            "链接 3",
+            "主图_02.png",
+            "主图_03.png",
+            "1054×1492",
+            "1280×1824",
+            "1500×900",
+            root,
+            "photo2.png",
+        )
+    )
+    assert msg.count("1054×1492") == 1 and "主图_01.png" not in msg
+    assert not (tmp_path / "job").exists() and not Path(cfg["output"]).exists()
+
+
+def test_non_main_images_and_pdd_are_exempt(setup):
+    cfg, _, report = setup
+    roles = ["detail", "sku", "white"]
+    if cfg["platform"] == "pdd":
+        roles.append("main")
+    report["files"].extend(dict(role=r, width=800, height=1600) for r in roles)
+    assert rb.plan(cfg)[2]["links"] == 2
+
+
+@pytest.mark.parametrize("setup", ["tiktok-id"], indirect=True)
+def test_verify_rechecks_old_main_dimensions(setup, tmp_path, monkeypatch):
+    cfg, book, report = setup
+    dr = tmp_path / "old"
+    job = rb.prepare(cfg, dr)
+    rows = {s: v["rows"] for s, v in job["sheets"].items()}
+    monkeypatch.setattr(rb.openpyxl, "load_workbook", lambda *a, **k: book(rows))
+    Path(job["output"]).write_bytes(b"old")
+    report["files"][0]["height"] = 1400
+    with pytest.raises(ValueError, match="1254×1400"):
+        rb.verify(dr)
 
 
 def test_prepare_verify(setup, tmp_path, monkeypatch):

@@ -196,17 +196,52 @@ def product(base, group, counts, tk):
     }
 
 
-def build_groups(groups, base, hdr, tk, auto_price=False):
-    reports, products, seen = {}, {}, {}
-    folders = set()
+def check_tiktok_main_images(reports, links=()):
+    """Report each non-square main once, even when shops share a group."""
+    numbers = defaultdict(list)
+    for number, link in enumerate(links, 1):
+        numbers[link["group"]].append(str(number))
+
+    problems = []
+    for name, report in reports.items():
+        label = f"组 {name}"
+        if name in numbers:
+            label += f"（链接 {'、'.join(numbers[name])}）"
+        for item in report["files"]:
+            if item["role"] != "main":
+                continue
+            width, height = item["width"], item["height"]
+            if width != height:
+                problems.append(
+                    f"{label} {item['relative']} {width}×{height} 像素，来源 {item['source']}"
+                )
+    if problems:
+        raise ValueError(
+            f"TikTok 模式 1 普通主图须为 1:1，发现 {len(problems)} 张非方图。"
+            "请更换后重新检查。\n" + "\n".join(problems)
+        )
+
+
+def inspect_groups(groups, tk, links):
+    reports = {}
     for name, g in groups.items():
         fields(
             g,
             "images codes skus" + (" kind description weight" if tk else ""),
             "single_code",
         )
+        reports[name] = ready_images.validate(g["images"])
+    if tk:
+        check_tiktok_main_images(reports, links)
+    return reports
+
+
+def build_groups(groups, reports, base, hdr, tk, auto_price=False):
+    products, seen = {}, {}
+    folders = set()
+    for name, g in groups.items():
         images = g["images"]
-        report = ready_images.validate(images)
+        report = reports[name]
         counts = report["counts"]
         row = product(base, g, counts, tk)
         folder = Path(row["图片路径"]) / images["brand"] / images["model"]
@@ -218,8 +253,7 @@ def build_groups(groups, base, hdr, tk, auto_price=False):
             raise ValueError(f"{name} 和其他款首图相同，请核对是否串图")
         seen[first] = g["codes"]
         products[name] = (row, skus)
-        reports[name] = report
-    return products, reports
+    return products
 
 
 def link_rows(cfg, hdr, products, tk):
@@ -338,7 +372,8 @@ def plan(cfg):
     )
     digest = sha256(src)
     base = seed(src, hdr)
-    products, reports = build_groups(cfg["groups"], base, hdr, tk, auto_price)
+    reports = inspect_groups(cfg["groups"], tk, cfg["links"])
+    products = build_groups(cfg["groups"], reports, base, hdr, tk, auto_price)
     require(type(cfg.get("local_only", False)) is bool, "local_only 应为布尔值")
     if not cfg.get("local_only"):
         require(
@@ -424,8 +459,12 @@ def verify(directory):
     require(sha256(path) == manifest["job_sha256"], "任务清单已变更")
     job = listing_state._json(path.read_bytes())
     require(sha256(job["source"]) == job["source_sha256"], "基底已变化")
-    for key, root in manifest["roots"].items():
-        current = ready_images.validate(root)
+    reports = {
+        key: ready_images.validate(root) for key, root in manifest["roots"].items()
+    }
+    if job["headers"]["SPU"] == TK_SPU:
+        check_tiktok_main_images(reports)
+    for key, current in reports.items():
 
         def hashes(report):
             return {f["relative"]: f["sha256"] for f in report["files"]}
